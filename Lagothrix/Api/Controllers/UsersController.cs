@@ -1,6 +1,10 @@
 ﻿using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
+using Api.DTOs.Lot.Response;
+using Api.DTOs.User.Request;
+using Api.DTOs.User.Response;
 using Dal;
 using Dal.Entities;
 using Konscious.Security.Cryptography;
@@ -9,20 +13,24 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.ML.Data;
 
 namespace Api.Controllers;
 
 [ApiController]
 [Route("/api")]
 [Authorize]
-public class UsersController : Controller
+public partial class UsersController : Controller
 {
     private readonly NpgsqlDbContext _context;
     private readonly byte[] _pepper;
     private const int DegreeOfParallelism = 1;
     private const int MemorySize = 65536;
     private const int Iterations = 2;
+    internal const string UserNotFound = "User Manager did not find current user";
     private readonly UserManager<UserEntity> _userManager;
+    private readonly Regex _usernameRegex = UsernameRegex();
+    private readonly Regex _emailRegex = EmailRegex();
 
     public UsersController(
         NpgsqlDbContext context,
@@ -52,13 +60,15 @@ public class UsersController : Controller
             Id = Guid.NewGuid(),
             Email = request.Email,
             CreatedAt = DateTime.UtcNow,
-            PasswordHash = HashPassword(request.Password, _pepper)
+            PasswordHash = HashPassword(request.Password, _pepper),
+            UserName = request.UserName,
         };
         await _context.Users.AddAsync(user, cancellationToken);
+        await _context.SaveChangesAsync();
 
         await AuthenticateAsync(user.Email, user.Id);
 
-        return Ok(user);
+        return Ok(new UserResponse(user.Id, user.UserName, user.Email, user.CreatedAt));
     }
 
     [HttpPost]
@@ -70,42 +80,85 @@ public class UsersController : Controller
         CancellationToken cancellationToken
         )
     {
-        var user = _context.Users.FirstOrDefault(u =>
-            u.Email != request.Email && VerifyPassword(request.Password, u.PasswordHash!, _pepper));
+        var user = _context.Users.FirstOrDefault(u => CanLogIn(request, u));
         if (user == null)
             return BadRequest(new { request.Email, request.Password });
 
         await AuthenticateAsync(request.Email, user.Id);
 
-        return Ok(user);
+        return Ok(new UserResponse(user.Id, user.UserName!, user.Email!, user.CreatedAt));
+    }
+
+    private bool CanLogIn(LoginRequest request, UserEntity u)
+    {
+        return u.Email == request.Email && VerifyPassword(request.Password, u.PasswordHash!, _pepper);
     }
 
     [HttpGet]
     [Route("users/me")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> GetCurrentUserDataAsync(
-        CancellationToken cancellationToken
-        )
+    public async Task<IActionResult> GetCurrentUserDataAsync()
     {
         var user = await _userManager.GetUserAsync(User);
-        if (user == null) return NotFound();
-        UserResponse response = new(user.Id.ToString(), user.UserName!, user.Email!, user.CreatedAt);
+        if (user == null) return BadRequest(UserNotFound);
+        UserResponse response = new(user.Id, user.UserName!, user.Email!, user.CreatedAt);
         return Ok(response);
     }
 
-    //[HttpPut]
-    //[Route("users/me")]
-    //[ValidateAntiForgeryToken]
-    //public async Task<IActionResult> ChangeCurrentUserDataAsync(
-    //    CancellationToken cancellationToken
-    //    )
-    //{
-    //    if (User.Identity!.Name == null) return Unauthorized();
-    //    var user = await _userManager.GetUserAsync(User);
-    //    if (user == null) return NotFound();
-    //    UserResponse response = new(user.Id, user.UserName!, user.Email!, user.CreatedAt);
-    //    return Ok(response);
-    //}
+    [HttpPut]
+    [Route("users/me")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ChangeCurrentUserDataAsync(
+        [FromBody] ChangeUserDataRequest request
+        )
+    {
+        var user = await _userManager.GetUserAsync(User);
+        if (user == null) return BadRequest(UserNotFound);
+
+        if (request.Username != null)
+        {
+            if (!_usernameRegex.IsMatch(request.Username))
+                return BadRequest(request.Username);
+            user.UserName = request.Username;
+        }
+        if (request.Password != null)
+            user.PasswordHash = HashPassword(request.Password, _pepper);
+        if (request.Email != null)
+        {
+            if (_context.Users.Any(u => u.Email == request.Email)) return Conflict(request.Email);
+            if (!_emailRegex.IsMatch(request.Email)) return BadRequest(request.Email);
+            user.Email = request.Email;
+        }
+        return Ok(new UserResponse(user.Id, user.UserName!, user.Email!, user.CreatedAt));
+    }
+
+    [HttpGet]
+    [Route("users/me/lots")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> GetCurrentUserLotsAsync()
+    {
+        var user = await _userManager.GetUserAsync(User);
+        if (user == null) return BadRequest(UserNotFound);
+
+        IReadOnlyCollection<LotResponse> response = [..
+            _context.Lots.Where(lot => lot.User == user).Select(lot => new LotResponse(
+                lot.Id,
+                lot.Title,
+                lot.Description,
+                lot.Type,
+                lot.EstimatedValue,
+                lot.DesiredExchange,
+                lot.Status,
+                lot.CreatedAt,
+                lot.PublishedAt,
+                lot.AiEstimatedValue.EstimatedValue,
+                lot.UserId,
+                lot.CategoryId
+                ))
+            ];
+
+        return Ok(response);
+    }
 
     private async Task AuthenticateAsync(string userEmail, Guid userId)
     {
@@ -175,7 +228,7 @@ public class UsersController : Controller
         return argon2.GetBytes(32);
     }
 
-    public static byte[] FromBase64NoPadding(string s)
+    private static byte[] FromBase64NoPadding(string s)
     {
         ArgumentNullException.ThrowIfNull(s);
 
@@ -191,4 +244,10 @@ public class UsersController : Controller
 
         return Convert.FromBase64String(s);
     }
+
+    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_]{6,30}$")]
+    private static partial Regex UsernameRegex();
+
+    [GeneratedRegex("^((?!\\.)[\\w\\-_.]*[^.])(@\\w+)(\\.\\w+(\\.\\w+)?[^.\\W])$")]
+    private static partial Regex EmailRegex();
 }

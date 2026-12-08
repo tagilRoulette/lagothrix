@@ -1,11 +1,15 @@
 ﻿using System.Linq.Expressions;
 using System.Reflection;
+using Api.DTOs.AiEstimation;
 using Api.DTOs.Lot.Request;
+using Api.DTOs.Lot.Response;
 using Dal;
 using Dal.Entities;
 using Dal.Entities.Lot;
 using Logic;
 using Logic.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Api.Controllers;
@@ -16,13 +20,27 @@ public class LotsController : Controller
 {
     private readonly NpgsqlDbContext _context;
     private readonly IAiAssistantService _assistantService;
+    private readonly UserManager<UserEntity> _userManager;
 
     public LotsController(
         NpgsqlDbContext context,
-        IAiAssistantService assistantService)
+        IAiAssistantService assistantService,
+        UserManager<UserEntity> userManager)
     {
         _context = context;
         _assistantService = assistantService;
+        _userManager = userManager;
+    }
+
+    [HttpGet]
+    [Route("{id:guid}/estimate")]
+    public async Task<IActionResult> GetLastLotAiEstimatedValue([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        if (await _context.Lots.FindAsync([id], cancellationToken) is not LotEntity lot)
+            return NotFound(id);
+        AiEstimatedValueEntity aiEstimatedValue = lot.AiEstimatedValue;
+        AiEstimationResponse response = new(aiEstimatedValue.EstimatedValue, aiEstimatedValue.Id, aiEstimatedValue.CreatedAt);
+        return Ok(response);
     }
 
     [HttpGet]
@@ -33,7 +51,7 @@ public class LotsController : Controller
     {
         IEnumerable<LotEntity> lots = GetLotsWithAppliedRequestParameters(request, _context);
 
-        IReadOnlyCollection<LotEntity> lotsCollection = [.. lots];
+        IReadOnlyCollection<LotEntity> lotsCollection = [.. lots.Where(lot => lot.Status == LotStatus.Active)];
         if (lotsCollection.Count == 0) return NoContent();
         return Ok(lots);
     }
@@ -106,7 +124,10 @@ public class LotsController : Controller
             Status = LotStatus.Draft,
         };
 
-        var categoryName = (await _context.Categories.FindAsync([request.CategoryId], cancellationToken)).Name;
+
+        var categoryNullable = await _context.Categories.FindAsync([request.CategoryId], cancellationToken);
+        if (categoryNullable == null) return NotFound(request.CategoryId);
+        var categoryName = categoryNullable.Name;
         var aiEstimatedValue = await _assistantService.GetPriceRecommendationAsync(
             new EstimationRequest(
                 request.Title,
@@ -122,23 +143,33 @@ public class LotsController : Controller
             LotId = lot.Id,
             Lot = lot
         };
+
         _context.AiEstimates.Add(estimatedValueEntity);
         lot.AiEstimatedValue = estimatedValueEntity;
+        _context.Lots.Add(lot);
+        await _context.SaveChangesAsync(cancellationToken);
 
         return Ok(lot);
     }
 
     [HttpPut]
     [Route("{id:guid}")]
+    [Authorize]
     public async Task<IActionResult> ChangeLotByIdAsync(
         [FromRoute] Guid id,
         [FromBody] CreateLotRequest request,
         CancellationToken cancellationToken
         )
     {
-        if ((await _context.Categories.FindAsync([request.CategoryId], cancellationToken)) is not CategoryEntity category)
+        var userNullable = await _userManager.GetUserAsync(User);
+        if (userNullable is not UserEntity user) return BadRequest(UsersController.UserNotFound);
+        var categoryNullable = await _context.Categories.FindAsync([request.CategoryId], cancellationToken);
+        if (categoryNullable is not CategoryEntity category)
             return NotFound(request.CategoryId);
-        string categoryName = category.Name;
+        var lotNullable = await _context.Lots.FindAsync([id], cancellationToken);
+        if (lotNullable is not LotEntity lot) return NotFound(id);
+        if (lot.UserId != user.Id) return Unauthorized();
+
         LotEntity newLot = new()
         {
             Title = request.Title,
@@ -152,15 +183,13 @@ public class LotsController : Controller
             CreatedAt = DateTime.UtcNow,
             Status = LotStatus.Active,
         };
-        var lot = await _context.Lots.FindAsync([id], cancellationToken);
-        if (lot == null) return NotFound(id);
 
         var newAiEstimatedValue = await _assistantService.GetPriceRecommendationAsync(
             new EstimationRequest(
                 request.Title,
                 request.Description,
                 request.LotType.ToString(format: null),
-                categoryName
+                category.Name
             ), cancellationToken);
 
         lot.AiEstimatedValue.EstimatedValue = newAiEstimatedValue;
@@ -196,5 +225,33 @@ public class LotsController : Controller
         lot.Status = LotStatus.Active;
         _context.Lots.Update(lot);
         return Ok(lot);
+    }
+
+    [HttpGet]
+    [Route("search")]
+    public IActionResult SearchLotWithParameters([FromQuery] SearchLotRequest request)
+    {
+        var matchingLots = _context.Lots
+            .Where(lot => lot.Status == LotStatus.Active)
+            .Where(request.IsLotMatch)
+            .Select(LotResponse.FromEntity);
+        return matchingLots.Any()
+            ? Ok(new LotsListResponse([..matchingLots]))
+            : NotFound();
+    }
+
+    [HttpGet]
+    [Route("{id:guid}/matches")]
+    public async Task<IActionResult> GetRecommendedLotsAsync(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
+    {
+        throw new NotImplementedException();
+        //var nullableLot = await _context.Lots.FindAsync([id], cancellationToken);
+        //if (nullableLot is not LotEntity lot) return BadRequest(id);
+
+        //_context.Lots
+        //    .Where(lot => lot.Status == LotStatus.Active)
+        //    .Where()
     }
 }

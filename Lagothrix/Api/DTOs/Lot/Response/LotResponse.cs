@@ -2,47 +2,35 @@
 
 namespace Api.DTOs.Lot.Response;
 
-public record LotResponse
+public record LotResponse(
+    Guid Id,
+    string Title,
+    string? Description,
+    LotType Type,
+    decimal? EstimatedValue,
+    string? DesiredExchange,
+    LotStatus Status,
+    DateTime CreatedAt,
+    DateTime PublishedAt,
+    decimal AiEstimatedWorth,
+    Guid OwnerId,
+    Guid CategoryId)
 {
-    public Guid Id { get; set; }
-    public string Title { get; set; }
-    public string? Description { get; set; }
-    public LotType Type { get; set; }
-    public decimal? EstimatedValue { get; set; }
-    public string? DesiredExchange { get; set; }
-    public LotStatus Status { get; set; }
-    public DateTime CreatedAt { get; set; }
-    public DateTime PublishedAt { get; set; }
-    public decimal AiEstimatedWorth { get; set; }
-
-    public Guid OwnerId { get; set; }
-    public Guid CategoryId { get; set; }
-
-    public LotResponse(
-        Guid id,
-        string title,
-        string? description,
-        LotType type,
-        decimal? estimatedValue,
-        string? desiredExchange,
-        LotStatus status,
-        DateTime createdAt,
-        DateTime publishedAt,
-        decimal aiEstimatedWorth,
-        Guid ownerId,
-        Guid categoryId)
+    public static LotResponse FromEntity(LotEntity lot)
     {
-        Id = id;
-        Title = title;
-        Description = description;
-        Type = type;
-        EstimatedValue = estimatedValue;
-        DesiredExchange = desiredExchange;
-        Status = status;
-        CreatedAt = createdAt;
-        PublishedAt = publishedAt;
-        AiEstimatedWorth = aiEstimatedWorth;
-        OwnerId = ownerId;
-        CategoryId = categoryId;
+        return new(
+            lot.Id,
+            lot.Title,
+            lot.Description,
+            lot.Type,
+            lot.EstimatedValue,
+            lot.DesiredExchange,
+            lot.Status,
+            lot.CreatedAt,
+            lot.PublishedAt,
+            lot.AiEstimatedValue.EstimatedValue,
+            lot.UserId,
+            lot.CategoryId
+            );
     }
 }

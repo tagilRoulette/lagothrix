@@ -60,6 +60,7 @@ public class LotImagesController : Controller
         await _context.LotImages.AddRangeAsync(
             imageEntities.ToBlockingEnumerable(cancellationToken),
             cancellationToken);
+        await _context.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
 
@@ -73,9 +74,11 @@ public class LotImagesController : Controller
     {
         var imageEntity = await _context.LotImages.FindAsync([id], cancellationToken);
         if (imageEntity == null) return NotFound();
-        var path = await UploadFilesAsync([image], cancellationToken).SingleAsync();
+        var path = await UploadFilesAsync([image], cancellationToken).SingleAsync(cancellationToken);
         imageEntity.Url = path;
+
         _context.LotImages.Update(imageEntity);
+        await _context.SaveChangesAsync(cancellationToken);
         return Ok(imageEntity);
     }
 
@@ -88,7 +91,9 @@ public class LotImagesController : Controller
     {
         var image = await _context.LotImages.FindAsync([id], cancellationToken);
         if (image == null) return NotFound();
+
         _context.LotImages.Remove(image);
+        await _context.SaveChangesAsync(cancellationToken);
         return Ok(image);
     }
 
@@ -102,6 +107,7 @@ public class LotImagesController : Controller
         _context.LotImages.RemoveRange(
             _context.LotImages.Where(x => x.LotId == lotId)
             );
+        await _context.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
 

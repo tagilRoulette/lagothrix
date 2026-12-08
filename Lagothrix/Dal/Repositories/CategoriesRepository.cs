@@ -25,4 +25,8 @@ public class CategoriesRepository : ICategoriesRepository
         return await _context.Lots.Where(x => x.CategoryId == id).ToListAsync(cancellationToken);
     }
 
+    public async Task SaveChangesAsync(CancellationToken cancellationToken)
+    {
+        await _context.SaveChangesAsync(cancellationToken);
+    }
 }

@@ -12,6 +12,7 @@ public class Program
     public static void Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
+
         builder.Services.AddOptions();
         builder.Services
             .Configure<UploadConfig>(
@@ -44,11 +45,12 @@ public class Program
 
         var app = builder.Build();
 
-        app.MapControllers();
         app.UseRouting();
 
         app.UseAuthentication();
         app.UseAuthorization();
+
+        app.MapControllers();
 
         if (app.Environment.IsDevelopment())
         {
