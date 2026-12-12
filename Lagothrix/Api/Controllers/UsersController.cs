@@ -7,19 +7,20 @@ using Api.DTOs.User.Request;
 using Api.DTOs.User.Response;
 using Dal;
 using Dal.Entities;
+using FluentResults;
 using Konscious.Security.Cryptography;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.ML.Data;
 
 namespace Api.Controllers;
 
 [ApiController]
 [Route("/api")]
-[Authorize]
+[AuthorizeLotManagement]
 public partial class UsersController : Controller
 {
     private readonly NpgsqlDbContext _context;
@@ -27,93 +28,91 @@ public partial class UsersController : Controller
     private const int DegreeOfParallelism = 1;
     private const int MemorySize = 65536;
     private const int Iterations = 2;
-    internal const string UserNotFound = "User Manager did not find current user";
+    internal const string UserNotFoundErrorMsg = "User Manager did not find current user";
     private readonly UserManager<UserEntity> _userManager;
     private readonly Regex _usernameRegex = UsernameRegex();
     private readonly Regex _emailRegex = EmailRegex();
+    private readonly SignInManager<UserEntity> _signInManager;
 
     public UsersController(
         NpgsqlDbContext context,
         IConfiguration config,
-        UserManager<UserEntity> userManager)
+        UserManager<UserEntity> userManager,
+        SignInManager<UserEntity> signInManager)
     {
         _context = context;
         if (config["Pepper"] == null) throw new ApplicationException("No pepper in the project secrets.");
         _pepper = Encoding.UTF8.GetBytes(config["Pepper"]!, 0, 16);
         _userManager = userManager;
+        _signInManager = signInManager;
     }
 
     [HttpPost]
-    [Route("auth/register")]
-    [ValidateAntiForgeryToken]
     [AllowAnonymous]
+    [Route("auth/register")]
     public async Task<IActionResult> Create(
-    [FromBody] CreateUserRequest request,
-    CancellationToken cancellationToken
-    )
+        [FromBody] CreateUserRequest request,
+        CancellationToken cancellationToken
+        )
     {
         if (_context.Users.Any(user => user.Email == request.Email))
             return Conflict(request.Email);
+        if (_context.Users.Any(user => user.NormalizedUserName == _userManager.NormalizeName(request.UserName)))
+            return Conflict(request.UserName);
 
         UserEntity user = new()
         {
             Id = Guid.NewGuid(),
             Email = request.Email,
             CreatedAt = DateTime.UtcNow,
-            PasswordHash = HashPassword(request.Password, _pepper),
             UserName = request.UserName,
         };
-        await _context.Users.AddAsync(user, cancellationToken);
-        await _context.SaveChangesAsync();
 
-        await AuthenticateAsync(user.Email, user.Id);
+        await _userManager.UpdateNormalizedEmailAsync(user);
+        await _userManager.UpdateNormalizedUserNameAsync(user);
+        await _userManager.UpdateSecurityStampAsync(user);
+        user.PasswordHash = _userManager.PasswordHasher.HashPassword(user, request.Password);
+
+        await _context.Users.AddAsync(user, cancellationToken);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        await _signInManager.SignInAsync(user, isPersistent: true, CookieAuthenticationDefaults.AuthenticationScheme);
 
         return Ok(new UserResponse(user.Id, user.UserName, user.Email, user.CreatedAt));
     }
 
     [HttpPost]
-    [Route("auth/login")]
     [AllowAnonymous]
-    [ValidateAntiForgeryToken]
+    [Route("auth/login")]
     public async Task<IActionResult> Login(
-        [FromBody] LoginRequest request,
-        CancellationToken cancellationToken
-        )
+        [FromBody] LoginRequest request)
     {
-        var user = _context.Users.FirstOrDefault(u => CanLogIn(request, u));
-        if (user == null)
-            return BadRequest(new { request.Email, request.Password });
+        var user = await _userManager.FindByEmailAsync(request.Email);
+        if (user == null) return NotFound(request.Email);
 
-        await AuthenticateAsync(request.Email, user.Id);
-
+        var signInResult = await _signInManager.PasswordSignInAsync(user, request.Password, isPersistent: true, lockoutOnFailure: false);
+        if (!signInResult.Succeeded) return BadRequest(request);
         return Ok(new UserResponse(user.Id, user.UserName!, user.Email!, user.CreatedAt));
-    }
-
-    private bool CanLogIn(LoginRequest request, UserEntity u)
-    {
-        return u.Email == request.Email && VerifyPassword(request.Password, u.PasswordHash!, _pepper);
     }
 
     [HttpGet]
     [Route("users/me")]
-    [ValidateAntiForgeryToken]
     public async Task<IActionResult> GetCurrentUserDataAsync()
     {
         var user = await _userManager.GetUserAsync(User);
-        if (user == null) return BadRequest(UserNotFound);
+        if (user == null) return BadRequest(UserNotFoundErrorMsg);
         UserResponse response = new(user.Id, user.UserName!, user.Email!, user.CreatedAt);
         return Ok(response);
     }
 
     [HttpPut]
     [Route("users/me")]
-    [ValidateAntiForgeryToken]
     public async Task<IActionResult> ChangeCurrentUserDataAsync(
         [FromBody] ChangeUserDataRequest request
         )
     {
         var user = await _userManager.GetUserAsync(User);
-        if (user == null) return BadRequest(UserNotFound);
+        if (user == null) return BadRequest(UserNotFoundErrorMsg);
 
         if (request.Username != null)
         {
@@ -134,11 +133,10 @@ public partial class UsersController : Controller
 
     [HttpGet]
     [Route("users/me/lots")]
-    [ValidateAntiForgeryToken]
     public async Task<IActionResult> GetCurrentUserLotsAsync()
     {
         var user = await _userManager.GetUserAsync(User);
-        if (user == null) return BadRequest(UserNotFound);
+        if (user == null) return BadRequest(UserNotFoundErrorMsg);
 
         IReadOnlyCollection<LotResponse> response = [..
             _context.Lots.Where(lot => lot.User == user).Select(lot => new LotResponse(
@@ -158,21 +156,6 @@ public partial class UsersController : Controller
             ];
 
         return Ok(response);
-    }
-
-    private async Task AuthenticateAsync(string userEmail, Guid userId)
-    {
-        List<Claim> claims = [new(ClaimTypes.NameIdentifier, userId.ToString()),
-            new(ClaimTypes.Email, userEmail)];
-
-        ClaimsIdentity id = new(
-            claims,
-            "ApplicationCookie",
-            ClaimsIdentity.DefaultNameClaimType,
-            ClaimsIdentity.DefaultRoleClaimType);
-
-        // установка аутентификационных куки
-        await HttpContext.SignInAsync(new ClaimsPrincipal(id));
     }
 
     private static string HashPassword(string password, byte[] pepper)

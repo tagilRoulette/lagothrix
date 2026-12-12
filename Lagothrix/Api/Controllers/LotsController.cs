@@ -34,7 +34,9 @@ public class LotsController : Controller
 
     [HttpGet]
     [Route("{id:guid}/estimate")]
-    public async Task<IActionResult> GetLastLotAiEstimatedValue([FromRoute] Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetLastLotAiEstimatedValue(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
     {
         if (await _context.Lots.FindAsync([id], cancellationToken) is not LotEntity lot)
             return NotFound(id);
@@ -45,7 +47,7 @@ public class LotsController : Controller
 
     [HttpGet]
     public async Task<IActionResult> GetAllAsync(
-        [FromBody] GetAllLotsRequest request,
+        [FromQuery] GetAllLotsRequest request,
         CancellationToken cancellationToken
         )
     {
@@ -67,19 +69,19 @@ public class LotsController : Controller
             lots = lots.Where(lot => lot.Title.Contains(request.SearchQuery));
         if (request.EstimatedValueFork != null)
             lots = lots.Where(lot => lot.Title.Contains(request.SearchQuery));
-        MethodCallExpression orderByCall = GetOrderByExpression(request, lots);
+        MethodCallExpression orderByCall = GetOrderByExpression(request.SortByFieldName, lots);
         lots = (IEnumerable<LotEntity>)
             Expression.Lambda(orderByCall).Compile().DynamicInvoke();
         return lots;
     }
 
-    private static MethodCallExpression GetOrderByExpression(GetAllLotsRequest request, IEnumerable<LotEntity> lots)
+    private static MethodCallExpression GetOrderByExpression(string propertyName, IEnumerable<LotEntity> lots)
     {
         var lotType = typeof(LotEntity);
-        var prop = lotType.GetProperty(request.SortByFieldName, BindingFlags.Instance | BindingFlags.Public)
+        var prop = lotType.GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public)
                    ?? lotType.GetProperty("PublishedAt", BindingFlags.Instance | BindingFlags.Public);
         var lotVariable = Expression.Variable(lotType);
-        var propertyAccessor = Expression.Property(lotVariable, request.SortByFieldName);
+        var propertyAccessor = Expression.Property(lotVariable, propertyName);
         var sortablePropSelector = Expression.Lambda(propertyAccessor, lotVariable);
         var orderBy = typeof(Enumerable)
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
@@ -88,7 +90,7 @@ public class LotsController : Controller
         var call = Expression.Call(
             orderBy,
             Expression.Constant(lots, typeof(IEnumerable<LotEntity>)),
-            Expression.Quote(sortablePropSelector));
+            sortablePropSelector);
         return call;
     }
 
@@ -105,13 +107,18 @@ public class LotsController : Controller
     }
 
     [HttpPost]
+    [Authorize]
     public async Task<IActionResult> CreateLotAsync(
         [FromBody] CreateLotRequest request,
         CancellationToken cancellationToken
         )
     {
+        if (await _userManager.GetUserAsync(User) is not UserEntity user)
+            return BadRequest(UsersController.UserNotFoundErrorMsg);
+
         LotEntity lot = new()
         {
+            UserId = user.Id,
             Title = request.Title,
             Description = request.Description,
             CategoryId = request.CategoryId,
@@ -138,7 +145,7 @@ public class LotsController : Controller
         AiEstimatedValueEntity estimatedValueEntity = new()
         {
             Id = Guid.NewGuid(),
-            CreatedAt = DateTime.Now,
+            CreatedAt = DateTime.UtcNow,
             EstimatedValue = aiEstimatedValue,
             LotId = lot.Id,
             Lot = lot
@@ -149,12 +156,12 @@ public class LotsController : Controller
         _context.Lots.Add(lot);
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Ok(lot);
+        return Ok(LotResponse.FromEntity(lot));
     }
 
     [HttpPut]
     [Route("{id:guid}")]
-    [Authorize]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> ChangeLotByIdAsync(
         [FromRoute] Guid id,
         [FromBody] CreateLotRequest request,
@@ -162,7 +169,7 @@ public class LotsController : Controller
         )
     {
         var userNullable = await _userManager.GetUserAsync(User);
-        if (userNullable is not UserEntity user) return BadRequest(UsersController.UserNotFound);
+        if (userNullable is not UserEntity user) return BadRequest(UsersController.UserNotFoundErrorMsg);
         var categoryNullable = await _context.Categories.FindAsync([request.CategoryId], cancellationToken);
         if (categoryNullable is not CategoryEntity category)
             return NotFound(request.CategoryId);
@@ -202,6 +209,7 @@ public class LotsController : Controller
 
     [HttpDelete]
     [Route("{id:guid}")]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> DeleteLotByIdAsync(
         [FromRoute] Guid id,
         CancellationToken cancellationToken
@@ -215,6 +223,7 @@ public class LotsController : Controller
 
     [HttpPost]
     [Route("{id:guid}/publish")]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> PublishLotAsync(
         [FromRoute] Guid id,
         CancellationToken cancellationToken
@@ -229,14 +238,14 @@ public class LotsController : Controller
 
     [HttpGet]
     [Route("search")]
-    public IActionResult SearchLotWithParameters([FromQuery] SearchLotRequest request)
+    public IActionResult SearchLotWithParameters([FromBody] SearchLotRequest request)
     {
         var matchingLots = _context.Lots
             .Where(lot => lot.Status == LotStatus.Active)
             .Where(request.IsLotMatch)
             .Select(LotResponse.FromEntity);
         return matchingLots.Any()
-            ? Ok(new LotsListResponse([..matchingLots]))
+            ? Ok(new LotsListResponse([.. matchingLots]))
             : NotFound();
     }
 

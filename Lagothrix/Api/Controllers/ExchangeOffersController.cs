@@ -4,6 +4,7 @@ using Dal.Entities;
 using Dal.Entities.ExchangeOffer;
 using FluentResults;
 using Infrastructure;
+using Logic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -11,31 +12,43 @@ using Microsoft.AspNetCore.Mvc;
 namespace Api.Controllers;
 
 [ApiController]
-[Authorize]
+[AuthorizeLotManagement]
 [Route("/api/exchange-offers")]
 public class ExchangeOffersController : Controller
 {
     private readonly NpgsqlDbContext _context;
     private readonly UserManager<UserEntity> _userManager;
+    private readonly IAuthorizationService _authorizationService;
 
-    public ExchangeOffersController(NpgsqlDbContext context, UserManager<UserEntity> userManager)
+    public ExchangeOffersController(
+        NpgsqlDbContext context,
+        UserManager<UserEntity> userManager,
+        IAuthorizationService authorizationService)
     {
         _context = context;
         _userManager = userManager;
+        _authorizationService = authorizationService;
     }
 
     [HttpPost]
+    [Authorize]
     public async Task<IActionResult> CreateNewOffer(
         [FromBody] CreateRequest request,
         CancellationToken cancellationToken
         )
     {
+        var offerLot = await _context.Lots.FindAsync([request.OfferLotId], cancellationToken);
+        if (offerLot == null) return NotFound(request.OfferLotId);
+
+        var authorizationResult = await _authorizationService.AuthorizeAsync(
+            User,
+            offerLot.UserId,
+            new IsLotOwnerRequirement(string.Empty));
+        if (!authorizationResult.Succeeded) return Unauthorized();
+
         var targetLot = await _context.Lots.FindAsync([request.TargetLotId], cancellationToken);
         if (targetLot == null) return NotFound(request.TargetLotId);
 
-        var offerLot = await _context.Lots.FindAsync([request.OfferLotId], cancellationToken);
-        if (offerLot == null) return NotFound(request.OfferLotId);
-        
         ExchangeOfferEntity offer = new()
         {
             CreatedAt = DateTime.UtcNow,
@@ -50,39 +63,41 @@ public class ExchangeOffersController : Controller
         var offerEntity = (await _context.ExchangeOffers.AddAsync(offer, cancellationToken)).Entity;
         await _context.SaveChangesAsync(cancellationToken);
 
-        CreateResponse response = new(
-            offer.Id,
-            offer.Status,
-            offer.CreatedAt,
-            offer.UpdatedAt,
-            offer.OfferLotId,
-            offer.TargetLotId,
-            offer.SenderId,
-            offer.ReceiverId
+        CreateExchangeResponse response = new(
+            offerEntity.Id,
+            offerEntity.Status,
+            offerEntity.CreatedAt,
+            offerEntity.UpdatedAt,
+            offerEntity.OfferLotId,
+            offerEntity.TargetLotId,
+            offerEntity.SenderId,
+            offerEntity.ReceiverId
             );
         return Ok(response);
     }
 
     [HttpGet]
     [Route("incoming")]
+    [Authorize]
     public async Task<IActionResult> GetIncomingOffersAsync()
     {
         var userTask = _userManager.GetUserAsync(User);
         if (await userTask is not UserEntity user) return NotFound("No user found");
         var offers = _context.ExchangeOffers.Where(o => o.ReceiverId == user.Id);
 
-        return offers.Any() ? Ok(offers) : NotFound("No incoming offers");
+        return offers.Any() ? Ok(offers) : NoContent();
     }
 
     [HttpGet]
     [Route("outgoing")]
+    [Authorize]
     public async Task<IActionResult> GetOutgoingOffersAsync()
     {
         var userTask = _userManager.GetUserAsync(User);
         if (await userTask is not UserEntity user) return NotFound("No user found");
         var offers = _context.ExchangeOffers.Where(o => o.SenderId == user.Id);
 
-        return offers.Any() ? Ok(offers) : NotFound("No outgoing offers");
+        return offers.Any() ? Ok(offers) : NoContent();
     }
 
     [HttpGet]

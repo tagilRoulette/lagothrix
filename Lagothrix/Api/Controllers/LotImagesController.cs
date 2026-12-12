@@ -1,9 +1,9 @@
-﻿using System.Runtime.CompilerServices;
+﻿using System.IO;
+using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using Dal;
 using Dal.Entities.LotImage;
-using Logic;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace Api.Controllers;
 
@@ -11,46 +11,69 @@ namespace Api.Controllers;
 public class LotImagesController : Controller
 {
     private readonly NpgsqlDbContext _context;
-    private readonly IOptions<UploadConfig> _uploadOptions;
+    private readonly IConfiguration _config;
 
     public LotImagesController(
         NpgsqlDbContext context,
-        IOptions<UploadConfig> uploadOptions)
+        IConfiguration config)
     {
         _context = context;
-        _uploadOptions = uploadOptions;
+        _config = config;
     }
 
     [HttpGet]
     [Route("/api/lot/{lotId:guid}/images")]
     public async Task<IActionResult> GetAllByLotIdAsync(
-        [FromRoute] Guid lotId
+        [FromRoute] Guid lotId,
+        CancellationToken cancellationToken
         )
     {
+        var lot = await _context.Lots.FindAsync([lotId], cancellationToken);
+        if (lot == null) return NotFound(lotId);
         var paths = await Task.Run(() => _context.
             LotImages
             .Where(x => x.LotId == lotId)
-            .Select(x => x.Url));
-        if (!paths.Any()) return NotFound();
-        IReadOnlyCollection<string> pathsCollection = [.. paths];
-        return Ok(pathsCollection);
+            .Select(x => x.Url), cancellationToken);
+        if (!paths.Any()) return NoContent();
+
+        MemoryStream stream = new();
+        var zipArchive = ZipFiles([.. paths], stream);
+
+        return File(stream, "application/zip", "lot-images.zip");
+    }
+
+    private ZipArchive ZipFiles(IReadOnlyCollection<string> paths, MemoryStream stream)
+    {
+        ZipArchive archive = new(stream, ZipArchiveMode.Create, leaveOpen: true);
+        foreach (var path in paths)
+        {
+            if (!System.IO.File.Exists(path)) continue;
+
+            var entry = archive.CreateEntry(Path.GetFileName(path), CompressionLevel.Fastest);
+            using var entryStream = entry.Open();
+            using var fileStream = System.IO.File.OpenRead(path);
+            fileStream.CopyTo(entryStream);
+        }
+        return archive;
     }
 
     [HttpPost]
     [Route("/api/lot/{lotId:guid}/images")]
+    [AuthorizeLotManagement]
     public async Task<IActionResult> AddByLotIdAsync(
         [FromRoute] Guid lotId,
         IFormFileCollection images,
         CancellationToken cancellationToken
         )
     {
-        var findLotTask = _context.Lots.FindAsync([lotId], cancellationToken);
+        var lot = await _context.Lots.FindAsync([lotId], cancellationToken);
+        if (lot == null) return NotFound(lotId);
         var imagesUploadInfo = UploadFilesAsync(images, cancellationToken);
         var imageEntitesCount = _context.LotImages.Count(img => img.LotId == lotId);
-        var lot = await findLotTask;
 
         var imageEntities = imagesUploadInfo
-            .Select((path, i) => new LotImageEntity() {
+            .Select((path, i) => new LotImageEntity()
+            {
                 Id = Guid.NewGuid(),
                 Url = path,
                 SortOrder = imageEntitesCount + i,
@@ -66,6 +89,7 @@ public class LotImagesController : Controller
 
     [HttpPut]
     [Route("/api/images/{id:guid}")]
+    [AuthorizeLotManagement]
     public async Task<IActionResult> ChangeImageAsync(
         [FromRoute] Guid id,
         IFormFile image,
@@ -84,6 +108,7 @@ public class LotImagesController : Controller
 
     [HttpDelete]
     [Route("/api/images/{id:guid}")]
+    [AuthorizeLotManagement]
     public async Task<IActionResult> DeleteImageAsync(
         [FromRoute] Guid id,
         CancellationToken cancellationToken
@@ -99,6 +124,7 @@ public class LotImagesController : Controller
 
     [HttpDelete]
     [Route("/api/lot/{lotId:guid}/images")]
+    [AuthorizeLotManagement]
     public async Task<IActionResult> DeleteAllImagesFromLotAsync(
         [FromRoute] Guid lotId,
         CancellationToken cancellationToken
@@ -111,17 +137,27 @@ public class LotImagesController : Controller
         return NoContent();
     }
 
-    private async IAsyncEnumerable<string> UploadFilesAsync(IEnumerable<IFormFile> files, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<string> UploadFilesAsync(
+        IEnumerable<IFormFile> files,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        List<string> uploadedFilePaths = new();
-        Directory.CreateDirectory(_uploadOptions.Value.FileSavePath);
-        foreach (var file in ValidateImages(files, _uploadOptions.Value.SupportedFormats))
+        IConfigurationSection configSection = _config.GetSection("UploadConfig")
+            ?? throw new KeyNotFoundException("Did not find UploadConfig section in IConfiguration.");
+        string path = configSection["FileSavePath"] ?? throw new KeyNotFoundException("Did not find FileSavePath sesction in IConfiguration");
+        double maxFileSizeMB = CastSection<double>(
+            configSection,
+            c => c.GetSection("MaxFileSizeMB"));
+        var supportedFormats = CastSection<IReadOnlyCollection<string>>(
+            configSection,
+            c => c.GetSection("SupportedFormats"));
+        Directory.CreateDirectory(path);
+        foreach (var file in ValidateImages(files, supportedFormats, maxFileSizeMB))
         {
             var fileId = Guid.NewGuid();
-            string fullPath = $"{_uploadOptions.Value.FileSavePath}/" +
-                $"{fileId}";
+            var fileExtension = Path.GetExtension(file.FileName);
+            string fullPath = Path.Combine(path, fileId.ToString());
 
-            using (var fileStream = new FileStream(fullPath, FileMode.Create))
+            using (var fileStream = new FileStream(Path.ChangeExtension(fullPath, fileExtension), FileMode.Create))
             {
                 await file.CopyToAsync(fileStream, cancellationToken);
             }
@@ -130,15 +166,33 @@ public class LotImagesController : Controller
         }
     }
 
-    private static IEnumerable<IFormFile> ValidateImages(IEnumerable<IFormFile> files, ICollection<string> supportedFormats)
+    private T CastSection<T>(
+        IConfigurationSection config,
+        Func<IConfigurationSection, IConfigurationSection> sectionSelector)
+    {
+        var configSection = sectionSelector(config)
+            ?? throw new KeyNotFoundException("Did not find supportedFormats in configuration.");
+        var result = configSection.Get<T>();
+        return result == null
+            ? throw new InvalidCastException($"Unable to cast configuration supportedFormats {configSection.Path} to type {nameof(T)}")
+            : result;
+    }
+
+    private static IEnumerable<IFormFile> ValidateImages(
+        IEnumerable<IFormFile> files,
+        IReadOnlyCollection<string> supportedFormats,
+        double maxFileSizeMB)
     {
         supportedFormats = supportedFormats
-            .Select(x => x.TrimStart('.'))
+            .Select(x => x[0] == '.' ? x : '.' + x)
             .ToHashSet();
         return files
-            .Select(file => (file, file.FileName.Split('.')))
-            .Where(imageInfo => imageInfo.Item2.Length > 1
-                && supportedFormats.Contains(imageInfo.Item2[^1]))
-            .Select(fileInfo => fileInfo.file);
+            .Where(file =>
+            {
+                var extension = Path.GetExtension(file.FileName);
+                return !string.IsNullOrWhiteSpace(extension)
+                && file.Length <= maxFileSizeMB * 1000000
+                && supportedFormats.Contains(extension);
+            });
     }
 }

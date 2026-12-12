@@ -2,7 +2,7 @@
 
 namespace Api.DTOs.Offer;
 
-public record CreateResponse(
+public record CreateExchangeResponse(
     Guid Id,
     OfferStatus Status,
     DateTime CreatedAt,

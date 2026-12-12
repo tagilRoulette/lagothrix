@@ -2,8 +2,8 @@
 
 public record AiEstimationResponse(decimal Value, Guid Id, DateTime EstimatedAt);
 
-    //[HttpGet]
-    //public async Task<IActionResult> GetLastAiEstimatedValueAsync()
-    //{
+//[HttpGet]
+//public async Task<IActionResult> GetLastAiEstimatedValueAsync()
+//{
 
-    //}
+//}
