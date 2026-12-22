@@ -95,6 +95,14 @@ public partial class UsersController : Controller
         return Ok(new UserResponse(user.Id, user.UserName!, user.Email!, user.CreatedAt));
     }
 
+    [HttpPost]
+    [Route("auth/logout")]
+    public async Task<NoContentResult> Logout()
+    {
+        await _signInManager.SignOutAsync();
+        return NoContent();
+    }
+
     [HttpGet]
     [Route("users/me")]
     public async Task<IActionResult> GetCurrentUserDataAsync()
