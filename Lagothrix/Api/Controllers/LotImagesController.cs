@@ -1,4 +1,5 @@
-﻿using System.IO.Compression;
+﻿using System.Collections.Immutable;
+using System.IO.Compression;
 using Api.DTOs.LotImage.Response;
 using Dal;
 using Dal.Entities.LotImage;
@@ -78,7 +79,8 @@ public class LotImagesController : Controller
                 SortOrder = imageEntitesCount + i,
                 Lot = lot!,
                 LotId = id
-            });
+            })
+            .ToArray();
 
         await _context.LotImages.AddRangeAsync(
             imageEntities,
