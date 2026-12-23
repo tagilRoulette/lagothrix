@@ -35,7 +35,8 @@ public class LotImagesController : Controller
         if (!paths.Any()) return NoContent();
 
         MemoryStream stream = new();
-        ZipFiles([.. paths], stream);
+        var archive = ZipFiles([.. paths], stream);
+        archive.Dispose();
         stream.Position = 0;
         return File(stream, "application/zip", "lot-images.zip");
     }
@@ -43,13 +44,14 @@ public class LotImagesController : Controller
     private static ZipArchive ZipFiles(IReadOnlyCollection<string> paths, MemoryStream stream)
     {
         ZipArchive archive = new(stream, ZipArchiveMode.Create, leaveOpen: true);
-        foreach (var path in paths)
+        foreach (var pathUnix in paths)
         {
-            if (!System.IO.File.Exists(path)) continue;
+            var fullPath = Path.GetFullPath(pathUnix);
+            if (!System.IO.File.Exists(fullPath)) continue;
 
-            var entry = archive.CreateEntry(Path.GetFileName(path), CompressionLevel.Fastest);
+            var entry = archive.CreateEntry(Path.GetFileName(fullPath), CompressionLevel.Fastest);
             using var entryStream = entry.Open();
-            using var fileStream = System.IO.File.OpenRead(path);
+            using var fileStream = System.IO.File.OpenRead(fullPath);
             fileStream.CopyTo(entryStream);
         }
         return archive;
@@ -198,14 +200,15 @@ public class LotImagesController : Controller
             var fileExtension = Path.GetExtension(file.FileName);
             string fullPath = Path.Combine(fileSaveInfo.Path, Guid.NewGuid().ToString());
 
+            var fullPathWithExtension = Path.ChangeExtension(fullPath, fileExtension);
             await using (var fileStream = new FileStream(
-                Path.ChangeExtension(fullPath, fileExtension),
+                fullPathWithExtension,
                 FileMode.Create))
             {
                 await file.CopyToAsync(fileStream, cancellationToken);
             }
 
-            savePaths[savePathIndex++] = fullPath;
+            savePaths[savePathIndex++] = fullPathWithExtension;
         }
         return savePaths;
     }
