@@ -1,21 +1,20 @@
-﻿namespace Logic;
+﻿using Dal.Entities.Lot;
 
-public class EstimationRequest
+namespace Logic;
+
+public record EstimationRequest(
+    string Title,
+    string? Description,
+    string LotType,
+    string Category)
 {
-    public EstimationRequest(
-        string title,
-        string? description,
-        string lotType,
-        string category)
+    public static EstimationRequest FromLotEntity(LotEntity lot, string categoryName)
     {
-        Title = title;
-        Description = description;
-        LotType = lotType;
-        Category = category;
+        return new(
+            lot.Title,
+            lot.Description,
+            lot.Type.ToString(format: null),
+            categoryName
+            );
     }
-
-    public string Title { get; set; }
-    public string? Description { get; set; }
-    public string LotType { get; set; }
-    public string Category { get; set; }
 }

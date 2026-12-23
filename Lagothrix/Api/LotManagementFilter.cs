@@ -1,4 +1,5 @@
-﻿using Logic.Services;
+﻿using Dal;
+using Logic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -9,13 +10,16 @@ public class LotManagementFilter : IAsyncAuthorizationFilter
 {
     private readonly IAuthorizationService _authService;
     private readonly AuthorizeLotManagementAttribute _attribute;
+    private readonly NpgsqlDbContext _context;
 
     public LotManagementFilter(
         IAuthorizationService authService,
-        AuthorizeLotManagementAttribute attribute)
+        AuthorizeLotManagementAttribute attribute,
+        NpgsqlDbContext context)
     {
         _authService = authService;
         _attribute = attribute;
+        _context = context;
     }
 
     public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
@@ -50,9 +54,16 @@ public class LotManagementFilter : IAsyncAuthorizationFilter
             return;
         }
 
+        var lot = await _context.Lots.FindAsync(lotId);
+        if (lot == null)
+        {
+            context.Result = new NotFoundResult();
+            return;
+        }
+
         var result = await _authService.AuthorizeAsync(
                     user,
-                    lotId,
+                    lot,
                     new IsLotOwnerRequirement(_attribute.RouteParameterName));
 
         if (!result.Succeeded)

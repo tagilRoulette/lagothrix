@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using Api.DTOs.LotImage.Response;
 using Dal;
 using Dal.Entities.LotImage;
 using Microsoft.AspNetCore.Mvc;
@@ -22,17 +23,16 @@ public class LotImagesController : Controller
     }
 
     [HttpGet]
-    [Route("/api/lot/{lotId:guid}/images")]
+    [Route("/api/lot/{id:guid}/images")]
     public async Task<IActionResult> GetAllByLotIdAsync(
-        [FromRoute] Guid lotId,
-        CancellationToken cancellationToken
-        )
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
     {
-        var lot = await _context.Lots.FindAsync([lotId], cancellationToken);
-        if (lot == null) return NotFound(lotId);
+        var lot = await _context.Lots.FindAsync([id], cancellationToken);
+        if (lot == null) return NotFound(id);
         var paths = await Task.Run(() => _context.
             LotImages
-            .Where(x => x.LotId == lotId)
+            .Where(x => x.LotId == id)
             .Select(x => x.Url), cancellationToken);
         if (!paths.Any()) return NoContent();
 
@@ -42,7 +42,7 @@ public class LotImagesController : Controller
         return File(stream, "application/zip", "lot-images.zip");
     }
 
-    private ZipArchive ZipFiles(IReadOnlyCollection<string> paths, MemoryStream stream)
+    private static ZipArchive ZipFiles(IReadOnlyCollection<string> paths, MemoryStream stream)
     {
         ZipArchive archive = new(stream, ZipArchiveMode.Create, leaveOpen: true);
         foreach (var path in paths)
@@ -58,18 +58,17 @@ public class LotImagesController : Controller
     }
 
     [HttpPost]
-    [Route("/api/lot/{lotId:guid}/images")]
-    [AuthorizeLotManagement]
+    [Route("/api/lot/{id:guid}/images")]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> AddByLotIdAsync(
-        [FromRoute] Guid lotId,
+        [FromRoute] Guid id,
         IFormFileCollection images,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
-        var lot = await _context.Lots.FindAsync([lotId], cancellationToken);
-        if (lot == null) return NotFound(lotId);
-        var imagesUploadInfo = UploadFilesAsync(images, cancellationToken);
-        var imageEntitesCount = _context.LotImages.Count(img => img.LotId == lotId);
+        var lot = await _context.Lots.FindAsync([id], cancellationToken);
+        if (lot == null) return NotFound(new { LotId = id });
+        var imagesUploadInfo = await UploadFilesAsync(images, cancellationToken);
+        var imageEntitesCount = _context.LotImages.Count(img => img.LotId == id);
 
         var imageEntities = imagesUploadInfo
             .Select((path, i) => new LotImageEntity()
@@ -78,37 +77,40 @@ public class LotImagesController : Controller
                 Url = path,
                 SortOrder = imageEntitesCount + i,
                 Lot = lot!,
-                LotId = lotId
+                LotId = id
             });
+
         await _context.LotImages.AddRangeAsync(
-            imageEntities.ToBlockingEnumerable(cancellationToken),
+            imageEntities,
             cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
-        return NoContent();
+
+        IReadOnlyCollection<LotImageResponse> lotImagesResponse = [.. imageEntities.Select(LotImageResponse.FromEntity)];
+        return Ok(new LotImagesListResponse(lotImagesResponse));
     }
 
     [HttpPut]
     [Route("/api/images/{id:guid}")]
-    [AuthorizeLotManagement]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> ChangeImageAsync(
         [FromRoute] Guid id,
-        IFormFile image,
+        IFormFile newImage,
         CancellationToken cancellationToken
         )
     {
         var imageEntity = await _context.LotImages.FindAsync([id], cancellationToken);
         if (imageEntity == null) return NotFound();
-        var path = await UploadFilesAsync([image], cancellationToken).SingleAsync(cancellationToken);
+        var path = (await UploadFilesAsync([newImage], cancellationToken)).Single();
         imageEntity.Url = path;
 
-        _context.LotImages.Update(imageEntity);
         await _context.SaveChangesAsync(cancellationToken);
-        return Ok(imageEntity);
+
+        return Ok(LotImageResponse.FromEntity(imageEntity));
     }
 
     [HttpDelete]
     [Route("/api/images/{id:guid}")]
-    [AuthorizeLotManagement]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> DeleteImageAsync(
         [FromRoute] Guid id,
         CancellationToken cancellationToken
@@ -123,69 +125,88 @@ public class LotImagesController : Controller
     }
 
     [HttpDelete]
-    [Route("/api/lot/{lotId:guid}/images")]
-    [AuthorizeLotManagement]
+    [Route("/api/lot/{id:guid}/images")]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> DeleteAllImagesFromLotAsync(
-        [FromRoute] Guid lotId,
+        [FromRoute] Guid id,
         CancellationToken cancellationToken
         )
     {
         _context.LotImages.RemoveRange(
-            _context.LotImages.Where(x => x.LotId == lotId)
+            _context.LotImages.Where(x => x.LotId == id)
             );
         await _context.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
 
-    private async IAsyncEnumerable<string> UploadFilesAsync(
-        IEnumerable<IFormFile> files,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+    private record struct FileSaveInfo(
+        string Path,
+        double MaxFileSizeMB,
+        HashSet<string> SupportedFormats)
     {
-        IConfigurationSection configSection = _config.GetSection("UploadConfig")
-            ?? throw new KeyNotFoundException("Did not find UploadConfig section in IConfiguration.");
-        string path = configSection["FileSavePath"] ?? throw new KeyNotFoundException("Did not find FileSavePath sesction in IConfiguration");
-        double maxFileSizeMB = CastSection<double>(
-            configSection,
-            c => c.GetSection("MaxFileSizeMB"));
-        var supportedFormats = CastSection<IReadOnlyCollection<string>>(
-            configSection,
-            c => c.GetSection("SupportedFormats"));
-        Directory.CreateDirectory(path);
-        foreach (var file in ValidateImages(files, supportedFormats, maxFileSizeMB))
+        public static FileSaveInfo FromConfig(IConfigurationSection uploadConfigSection)
         {
-            var fileId = Guid.NewGuid();
-            var fileExtension = Path.GetExtension(file.FileName);
-            string fullPath = Path.Combine(path, fileId.ToString());
+            ArgumentNullException.ThrowIfNull(uploadConfigSection, nameof(uploadConfigSection));
 
-            using (var fileStream = new FileStream(Path.ChangeExtension(fullPath, fileExtension), FileMode.Create))
-            {
-                await file.CopyToAsync(fileStream, cancellationToken);
+            string path = uploadConfigSection["FileSavePath"]
+                ?? throw new KeyNotFoundException("Did not find FileSavePath sesction in IConfiguration");
+        double maxFileSizeMB = CastSection<double>(
+                uploadConfigSection,
+            c => c.GetSection("MaxFileSizeMB"));
+            var supportedFormats = CastSection<HashSet<string>>(
+                uploadConfigSection,
+            c => c.GetSection("SupportedFormats"));
+            return new(path, maxFileSizeMB, supportedFormats);
             }
 
-            yield return fullPath;
-        }
-    }
-
-    private T CastSection<T>(
+        private static T CastSection<T>(
         IConfigurationSection config,
         Func<IConfigurationSection, IConfigurationSection> sectionSelector)
     {
         var configSection = sectionSelector(config)
-            ?? throw new KeyNotFoundException("Did not find supportedFormats in configuration.");
+                ?? throw new KeyNotFoundException("Could not find specified section in configuration.");
         var result = configSection.Get<T>();
         return result == null
-            ? throw new InvalidCastException($"Unable to cast configuration supportedFormats {configSection.Path} to type {nameof(T)}")
+                ? throw new InvalidCastException($"Unable to cast configuration section {configSection.Path} to type {nameof(T)}")
             : result;
+    }
+    }
+
+    private async Task<IReadOnlyCollection<string>> UploadFilesAsync(
+        IReadOnlyCollection<IFormFile> files,
+        CancellationToken cancellationToken)
+    {
+        var fileSaveInfo = await Task.Run(() => 
+            FileSaveInfo.FromConfig(_config.GetSection("UploadConfig")));
+        Directory.CreateDirectory(fileSaveInfo.Path);
+
+        var savePaths = new string[files.Count];
+        int savePathIndex = 0;
+        foreach (var file in ValidateImages(
+            files,
+            fileSaveInfo.SupportedFormats,
+            fileSaveInfo.MaxFileSizeMB))
+        {
+            var fileExtension = Path.GetExtension(file.FileName);
+            string fullPath = Path.Combine(fileSaveInfo.Path, Guid.NewGuid().ToString());
+
+            await using (var fileStream = new FileStream(
+                Path.ChangeExtension(fullPath, fileExtension),
+                FileMode.Create))
+            {
+                await file.CopyToAsync(fileStream, cancellationToken);
+            }
+
+            savePaths[savePathIndex++] = fullPath;
+        }
+        return savePaths;
     }
 
     private static IEnumerable<IFormFile> ValidateImages(
         IEnumerable<IFormFile> files,
-        IReadOnlyCollection<string> supportedFormats,
+        HashSet<string> supportedFormats,
         double maxFileSizeMB)
     {
-        supportedFormats = supportedFormats
-            .Select(x => x[0] == '.' ? x : '.' + x)
-            .ToHashSet();
         return files
             .Where(file =>
             {

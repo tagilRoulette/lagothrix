@@ -1,6 +1,8 @@
-﻿namespace Api.DTOs.User.Request;
+﻿using System.ComponentModel.DataAnnotations;
+
+namespace Api.DTOs.User.Request;
 
 public record ChangeUserDataRequest(
-    string? Username,
-    string? Email,
+    string? UserName,
+    [EmailAddress] string? Email,
     string? Password);

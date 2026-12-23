@@ -74,8 +74,7 @@ public class NpgsqlDbContext : IdentityDbContext<UserEntity, IdentityRole<Guid>,
             entity.HasKey(x => x.Id);
 
             entity.HasOne(x => x.Lot)
-            .WithOne(x => x.AiEstimatedValue)
-            .HasForeignKey<AiEstimatedValueEntity>(x => x.LotId);
+            .WithOne(x => x.AiEstimatedValue);
         });
 
         modelBuilder.Entity<ParameterEntity>(entity =>

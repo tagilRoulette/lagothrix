@@ -9,7 +9,7 @@ namespace Api.Controllers;
 [Route("/api/categories")]
 public class CategoriesController : Controller
 {
-    private ICategoriesDTOHandler _dtoHandler;
+    private readonly ICategoriesDTOHandler _dtoHandler;
 
     public CategoriesController(ICategoriesDTOHandler dtoHandler)
     {

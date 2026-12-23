@@ -1,3 +1,8 @@
-﻿namespace Api.DTOs.User.Request;
+﻿using System.ComponentModel.DataAnnotations;
 
-public record CreateUserRequest(string UserName, string Email, string Password);
+namespace Api.DTOs.User.Request;
+
+public record CreateUserRequest(
+    string UserName,
+    [EmailAddress] string Email,
+    string Password);

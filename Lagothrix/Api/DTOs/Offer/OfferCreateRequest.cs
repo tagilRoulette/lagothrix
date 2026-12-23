@@ -1,6 +1,6 @@
 ﻿namespace Api.DTOs.Offer;
 
-public record CreateRequest(
+public record OfferCreateRequest(
     Guid OfferLotId,
     Guid TargetLotId,
     string Commentary);

@@ -52,9 +52,3 @@ public class AiEstimatesController : Controller
         return Ok(new AiEstimationResponse(estimatedValue, aiEstimatedEntity.Id, aiEstimatedEntity.CreatedAt));
     }
 }
-
-//[HttpGet]
-//public async Task<IActionResult> GetLastAiEstimatedValueAsync()
-//{
-
-//}

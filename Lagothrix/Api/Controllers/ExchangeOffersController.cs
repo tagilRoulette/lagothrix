@@ -1,4 +1,5 @@
 ﻿using Api.DTOs.Offer;
+using Api.DTOs.Offer.Response;
 using Dal;
 using Dal.Entities;
 using Dal.Entities.ExchangeOffer;
@@ -31,9 +32,8 @@ public class ExchangeOffersController : Controller
     }
 
     [HttpPost]
-    [Authorize]
     public async Task<IActionResult> CreateNewOffer(
-        [FromBody] CreateRequest request,
+        [FromBody] OfferCreateRequest request,
         CancellationToken cancellationToken
         )
     {
@@ -63,54 +63,48 @@ public class ExchangeOffersController : Controller
         var offerEntity = (await _context.ExchangeOffers.AddAsync(offer, cancellationToken)).Entity;
         await _context.SaveChangesAsync(cancellationToken);
 
-        CreateExchangeResponse response = new(
-            offerEntity.Id,
-            offerEntity.Status,
-            offerEntity.CreatedAt,
-            offerEntity.UpdatedAt,
-            offerEntity.OfferLotId,
-            offerEntity.TargetLotId,
-            offerEntity.SenderId,
-            offerEntity.ReceiverId
-            );
-        return Ok(response);
+        return Ok(OfferResponse.FromEntity(offerEntity));
     }
 
     [HttpGet]
     [Route("incoming")]
-    [Authorize]
     public async Task<IActionResult> GetIncomingOffersAsync()
     {
         var userTask = _userManager.GetUserAsync(User);
         if (await userTask is not UserEntity user) return NotFound("No user found");
-        var offers = _context.ExchangeOffers.Where(o => o.ReceiverId == user.Id);
+        IReadOnlyCollection<OfferResponse> offers = [.._context.ExchangeOffers
+            .Where(o => o.ReceiverId == user.Id)
+            .Select(OfferResponse.FromEntity)];
 
-        return offers.Any() ? Ok(offers) : NoContent();
+        return offers.Count != 0 ? Ok(new OffersResponseList(offers)) : NoContent();
     }
 
     [HttpGet]
     [Route("outgoing")]
-    [Authorize]
     public async Task<IActionResult> GetOutgoingOffersAsync()
     {
         var userTask = _userManager.GetUserAsync(User);
         if (await userTask is not UserEntity user) return NotFound("No user found");
-        var offers = _context.ExchangeOffers.Where(o => o.SenderId == user.Id);
+        IReadOnlyCollection<OfferResponse> offers = [.._context.ExchangeOffers
+            .Where(o => o.SenderId == user.Id)
+            .Select(OfferResponse.FromEntity)];
 
-        return offers.Any() ? Ok(offers) : NoContent();
+        return offers.Count != 0 ? Ok(new OffersResponseList(offers)) : NoContent();
     }
 
     [HttpGet]
     [Route("{id:guid}")]
     public async Task<IActionResult> GetOfferAsync(
-        [FromRoute] Guid id
-        )
+        [FromRoute] Guid id)
     {
-        var userTask = _userManager.GetUserAsync(User);
-        if (await userTask is not UserEntity user) return NotFound("No user found");
-        var offerTryGet = Result.Try(() =>
-        _context.ExchangeOffers.Single(o => o.SenderId == user.Id && o.Id == id));
-        return offerTryGet.IsSuccess ? Ok(offerTryGet.Value) : NotFound(offerTryGet.Errors);
+        var user = await _userManager.GetUserAsync(User);
+        if (user == null)
+            return NotFound(new { UserId = id });
+        var offer = _context.ExchangeOffers.SingleOrDefault(o =>
+            (o.ReceiverId == user.Id || o.SenderId == user.Id) && o.Id == id);
+        if (offer == null)
+            return NotFound(new { OfferId = id });
+        return Ok(OfferResponse.FromEntity(offer));
     }
 
     private async Task<Result<ExchangeOfferEntity>> SetOfferStatusAsync(Guid id, OfferStatus status)
@@ -118,18 +112,12 @@ public class ExchangeOffersController : Controller
         var tryResult = await Result
             .Try(async Task<UserEntity?> () => await _userManager.GetUserAsync(User));
         return tryResult
-            .Bind(user =>
-            {
-                return user != null
-                ? Result.Ok(user)
-                : Result.Fail("User not found");
-            })
-            .Bind(user => _context.ExchangeOffers.Single(o => o.SenderId == user.Id && o.Id == id))
+            .Bind(user => _context.ExchangeOffers.Single(o => o.SenderId == user!.Id && o.Id == id))
             .Bind(offer =>
             {
                 offer.Status = status;
                 offer.UpdatedAt = DateTime.UtcNow;
-                return Result.Try(() => _context.ExchangeOffers.Update(offer).Entity);
+                return Result.Ok(offer);
             });
     }
 
@@ -137,7 +125,7 @@ public class ExchangeOffersController : Controller
     {
         return offerResult switch
         {
-            { IsSuccess: true } => Ok(offerResult.Value),
+            { IsSuccess: true } => Ok(OfferResponse.FromEntity(offerResult.Value)),
 
             var r when r.Errors.Contains(new Error("User not found"))
                 => BadRequest(offerResult.Errors),
@@ -148,6 +136,7 @@ public class ExchangeOffersController : Controller
 
     [HttpPost]
     [Route("{id:guid}/accept")]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> AcceptOffer(
         [FromRoute] Guid id,
         CancellationToken cancellationToken
@@ -160,6 +149,7 @@ public class ExchangeOffersController : Controller
 
     [HttpPost]
     [Route("{id:guid}/reject")]
+    [AuthorizeLotManagement("id")]
     public async Task<IActionResult> RejectOfferAsync(
         [FromRoute] Guid id,
         CancellationToken cancellationToken
