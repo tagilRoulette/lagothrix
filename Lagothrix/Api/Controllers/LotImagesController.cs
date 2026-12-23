@@ -3,6 +3,7 @@ using Api.DTOs.LotImage.Response;
 using Dal;
 using Dal.Entities.LotImage;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Api.Controllers;
 
@@ -26,16 +27,15 @@ public class LotImagesController : Controller
         [FromRoute] Guid id,
         CancellationToken cancellationToken)
     {
-        var lot = await _context.Lots.FindAsync([id], cancellationToken);
+        var lot = await _context.Lots
+            .Include(lot => lot.Images)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
         if (lot == null) return NotFound(id);
-        var paths = await Task.Run(() => _context.
-            LotImages
-            .Where(x => x.LotId == id)
-            .Select(x => x.Url), cancellationToken);
-        if (!paths.Any()) return NoContent();
+        IReadOnlyCollection<LotImageEntity> images = [.. lot.Images];
+        if (images.Count == 0) return NoContent();
 
         MemoryStream stream = new();
-        var archive = ZipFiles([.. paths], stream);
+        var archive = ZipFiles([.. images.Select(img => img.Url)], stream);
         archive.Dispose();
         stream.Position = 0;
         return File(stream, "application/zip", "lot-images.zip");
@@ -124,7 +124,8 @@ public class LotImagesController : Controller
         _context.LotImages.Remove(image);
         await _context.SaveChangesAsync(cancellationToken);
 
-        System.IO.File.Delete(image.Url);
+        var imgPath = Path.GetFullPath(image.Url);
+        System.IO.File.Delete(imgPath);
 
         return NoContent();
     }
@@ -144,7 +145,10 @@ public class LotImagesController : Controller
         await _context.SaveChangesAsync(cancellationToken);
 
         foreach (var image in deletedImages)
-            System.IO.File.Delete(image.Url);
+        {
+            var imgPath = Path.GetFullPath(image.Url);
+            System.IO.File.Delete(imgPath);
+        }
 
         return NoContent();
     }

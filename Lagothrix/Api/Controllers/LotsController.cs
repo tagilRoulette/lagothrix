@@ -39,8 +39,10 @@ public class LotsController : Controller
         [FromRoute] Guid id,
         CancellationToken cancellationToken)
     {
-        if (await _context.Lots.FindAsync([id], cancellationToken) is not LotEntity lot)
-            return NotFound(id);
+        if (await _context.Lots
+            .Include(x => x.AiEstimatedValue)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken) is not LotEntity lot)
+            return NotFound(new { LotId=id });
         AiEstimatedValueEntity aiEstimatedValue = lot.AiEstimatedValue;
         AiEstimationResponse response = new(aiEstimatedValue.EstimatedValue, aiEstimatedValue.Id, aiEstimatedValue.CreatedAt);
         return Ok(response);
@@ -61,7 +63,7 @@ public class LotsController : Controller
 
     private static IEnumerable<LotEntity> GetLotsWithAppliedRequestParameters(GetAllLotsRequest request, NpgsqlDbContext context)
     {
-        IEnumerable<LotEntity> lots = context.Lots;
+        IEnumerable<LotEntity> lots = context.Lots.Include(lot => lot.AiEstimatedValue);
         if (request.CategoryId != null)
             lots = lots.Where(lot => lot.CategoryId == request.CategoryId);
         if (request.LotType != null)
@@ -102,8 +104,10 @@ public class LotsController : Controller
         CancellationToken cancellationToken
         )
     {
-        LotEntity? lot = await _context.Lots.FindAsync([id], cancellationToken: cancellationToken);
-        if (lot == null) return NotFound();
+        LotEntity? lot = await _context.Lots
+            .Include(lot => lot.AiEstimatedValue)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
+        if (lot == null) return NotFound(new { LotId = id });
         return Ok(LotResponse.FromEntity(lot));
     }
 
@@ -111,11 +115,9 @@ public class LotsController : Controller
     [Authorize]
     public async Task<IActionResult> CreateLotAsync(
         [FromBody] CreateLotRequest request,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
-        if (await _userManager.GetUserAsync(User) is not UserEntity user)
-            return Unauthorized();
+        var user = await _userManager.GetUserAsync(User);
 
         LotEntity lot = new()
         {
@@ -133,7 +135,7 @@ public class LotsController : Controller
         };
 
         var category = await _context.Categories.FindAsync([request.CategoryId], cancellationToken);
-        if (category == null) return NotFound(request.CategoryId);
+        if (category == null) return NotFound(new { request.CategoryId });
         var categoryName = category.Name;
         var aiEstimatedValue = await _assistantService.GetPriceRecommendationAsync(
             new EstimationRequest(
@@ -152,8 +154,8 @@ public class LotsController : Controller
         };
 
         lot.AiEstimatedValue = estimatedValueEntity;
-        _context.Lots.Add(lot);
         _context.AiEstimates.Add(estimatedValueEntity);
+        _context.Lots.Add(lot);
         await _context.SaveChangesAsync(cancellationToken);
 
         return Ok(LotResponse.FromEntity(lot));
@@ -169,8 +171,8 @@ public class LotsController : Controller
         )
     {
         var lot = _context.Lots
-            .Include(x => x.AiEstimatedValue)
-            .FirstOrDefault(x => x.Id == id);
+            .Include(lot => lot.AiEstimatedValue)
+            .FirstOrDefault(lot => lot.Id == id);
         if (lot == null) return NotFound(id);
 
         lot.Title = request.Title ?? lot.Title;
@@ -211,8 +213,9 @@ public class LotsController : Controller
         )
     {
         var lot = await _context.Lots.FindAsync([id], cancellationToken);
-        if (lot == null) return NotFound();
+        if (lot == null) return NotFound(new { LotId = id });
         _context.Lots.Remove(lot);
+        await _context.SaveChangesAsync(cancellationToken);
         return Ok(LotResponse.FromEntity(lot));
     }
 
@@ -236,6 +239,7 @@ public class LotsController : Controller
     public IActionResult SearchLotWithParameters([FromBody] SearchLotRequest request)
     {
         var matchingLots = _context.Lots
+            .Include(lot => lot.AiEstimatedValue)
             .Where(lot => lot.Status == LotStatus.Active)
             .Where(request.IsLotMatch)
             .Select(LotResponse.FromEntity);

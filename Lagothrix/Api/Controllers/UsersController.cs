@@ -163,14 +163,15 @@ public partial class UsersController : Controller
     [Route("users/me/favorite/lots")]
     public async Task<IActionResult> GetCurrentUserFavoriteLotsAsync()
     {
-        var user = await _userManager.GetUserAsync(User);
-        if (user == null) return Unauthorized();
+        throw new NotImplementedException();
+        //var user = await _userManager.GetUserAsync(User);
+        //if (user == null) return Unauthorized();
 
-        IReadOnlyCollection<LotResponse> lots = [..
-            user.FavoriteLots.Select(LotResponse.FromEntity)
-            ];
+        //IReadOnlyCollection<LotResponse> lots = [..
+        //    user.FavoriteLots.Select(LotResponse.FromEntity)
+        //    ];
 
-        return Ok(new LotsListResponse(lots));
+        //return Ok(new LotsListResponse(lots));
     }
 
     [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_]{6,30}$")]
