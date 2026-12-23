@@ -121,7 +121,8 @@ public class LotImagesController : Controller
 
         _context.LotImages.Remove(image);
         await _context.SaveChangesAsync(cancellationToken);
-        return Ok(image);
+
+        return NoContent();
     }
 
     [HttpDelete]
@@ -150,26 +151,26 @@ public class LotImagesController : Controller
 
             string path = uploadConfigSection["FileSavePath"]
                 ?? throw new KeyNotFoundException("Did not find FileSavePath sesction in IConfiguration");
-        double maxFileSizeMB = CastSection<double>(
+            double maxFileSizeMB = CastSection<double>(
                 uploadConfigSection,
-            c => c.GetSection("MaxFileSizeMB"));
+                c => c.GetSection("MaxFileSizeMB"));
             var supportedFormats = CastSection<HashSet<string>>(
                 uploadConfigSection,
-            c => c.GetSection("SupportedFormats"));
+                c => c.GetSection("SupportedFormats"));
             return new(path, maxFileSizeMB, supportedFormats);
-            }
+        }
 
         private static T CastSection<T>(
-        IConfigurationSection config,
-        Func<IConfigurationSection, IConfigurationSection> sectionSelector)
-    {
-        var configSection = sectionSelector(config)
+            IConfigurationSection config,
+            Func<IConfigurationSection, IConfigurationSection> sectionSelector)
+        {
+            var configSection = sectionSelector(config)
                 ?? throw new KeyNotFoundException("Could not find specified section in configuration.");
-        var result = configSection.Get<T>();
-        return result == null
+            var result = configSection.Get<T>();
+            return result == null
                 ? throw new InvalidCastException($"Unable to cast configuration section {configSection.Path} to type {nameof(T)}")
-            : result;
-    }
+                : result;
+        }
     }
 
     private async Task<IReadOnlyCollection<string>> UploadFilesAsync(
