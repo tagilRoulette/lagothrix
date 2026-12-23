@@ -9,8 +9,9 @@ public static class LogicStartUp
     public static void AddLogic(this IServiceCollection services)
     {
         services.AddScoped<ICategoriesService, CategoriesService>();
+
+        //services.AddScoped<IAiAssistantService, AiPricePredictorService>();
         services.AddScoped<IAiAssistantService, PlaceholderAiAssistant>();
-        services.AddScoped<AiPricePredictorService>();
 
         services.AddScoped<IAuthorizationHandler, IsLotOwnerHandler>();
     }
