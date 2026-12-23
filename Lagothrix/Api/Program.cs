@@ -32,9 +32,10 @@ public class Program
 
         builder.Services.AddOptions();
         builder.Services
-            //.Configure<UploadConfig>(
-            //    builder.Configuration.GetSection("UploadConfig"))
-            .Configure<IdentityOptions>(options => options.User.RequireUniqueEmail = true);
+            .Configure<IdentityOptions>(options => {
+                options.Password.RequiredLength = 8;
+                options.User.RequireUniqueEmail = true;
+                });
 
         builder.Services.ConfigureApplicationCookie(o =>
         {
