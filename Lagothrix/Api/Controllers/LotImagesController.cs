@@ -1,6 +1,4 @@
-﻿using System.IO;
-using System.IO.Compression;
-using System.Runtime.CompilerServices;
+﻿using System.IO.Compression;
 using Api.DTOs.LotImage.Response;
 using Dal;
 using Dal.Entities.LotImage;
@@ -37,8 +35,8 @@ public class LotImagesController : Controller
         if (!paths.Any()) return NoContent();
 
         MemoryStream stream = new();
-        var zipArchive = ZipFiles([.. paths], stream);
-
+        ZipFiles([.. paths], stream);
+        stream.Position = 0;
         return File(stream, "application/zip", "lot-images.zip");
     }
 
@@ -85,7 +83,9 @@ public class LotImagesController : Controller
             cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
 
-        IReadOnlyCollection<LotImageResponse> lotImagesResponse = [.. imageEntities.Select(LotImageResponse.FromEntity)];
+        IReadOnlyCollection<LotImageResponse> lotImagesResponse = [..
+            imageEntities.Select(LotImageResponse.FromEntity)
+            ];
         return Ok(new LotImagesListResponse(lotImagesResponse));
     }
 
@@ -122,6 +122,8 @@ public class LotImagesController : Controller
         _context.LotImages.Remove(image);
         await _context.SaveChangesAsync(cancellationToken);
 
+        System.IO.File.Delete(image.Url);
+
         return NoContent();
     }
 
@@ -133,10 +135,15 @@ public class LotImagesController : Controller
         CancellationToken cancellationToken
         )
     {
-        _context.LotImages.RemoveRange(
+        IReadOnlyCollection<LotImageEntity> deletedImages = [..
             _context.LotImages.Where(x => x.LotId == id)
-            );
+            ];
+        _context.LotImages.RemoveRange(deletedImages);
         await _context.SaveChangesAsync(cancellationToken);
+
+        foreach (var image in deletedImages)
+            System.IO.File.Delete(image.Url);
+
         return NoContent();
     }
 
@@ -177,7 +184,7 @@ public class LotImagesController : Controller
         IReadOnlyCollection<IFormFile> files,
         CancellationToken cancellationToken)
     {
-        var fileSaveInfo = await Task.Run(() => 
+        var fileSaveInfo = await Task.Run(() =>
             FileSaveInfo.FromConfig(_config.GetSection("UploadConfig")));
         Directory.CreateDirectory(fileSaveInfo.Path);
 
