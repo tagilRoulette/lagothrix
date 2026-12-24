@@ -15,5 +15,13 @@ public record LotModel
     DateTime PublishedAt,
     decimal? AiEstimatedValue,
     UserEntity Owner,
-    CategoryEntity Category
-);
+    CategoryEntity Category)
+{
+    public static LotModel FromEntity(LotEntity lot, decimal aiEstimatedValue)
+    {
+        return new(
+            lot.Id, lot.Title, lot.Description, lot.Type, lot.EstimatedValue,
+            lot.DesiredExchange, lot.Status, lot.CreatedAt, lot.PublishedAt,
+            aiEstimatedValue, lot.User, lot.Category);
+    }
+}

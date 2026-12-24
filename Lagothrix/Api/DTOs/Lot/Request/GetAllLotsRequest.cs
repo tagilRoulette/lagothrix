@@ -1,4 +1,6 @@
-﻿using Dal.Entities.Lot;
+﻿using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using Dal.Entities.Lot;
 using Logic;
 
 namespace Api.DTOs.Lot.Request;
@@ -9,6 +11,8 @@ public record GetAllLotsRequest
     public LotType? LotType { get; set; }
     public string? SearchQuery { get; set; }
     public PriceFork? EstimatedValueFork { get; set; }
-    public bool IsSortAscending { get; set; }
-    public string SortByFieldName { get; set; }
+    [DefaultValue(true)]
+    public bool IsSortAscending { get; set; } = true;
+    [DefaultValue("Title")]
+    public string SortByFieldName { get; set; } = "Title";
 }

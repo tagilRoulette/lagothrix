@@ -42,7 +42,7 @@ public class LotsController : Controller
         if (await _context.Lots
             .Include(x => x.AiEstimatedValue)
             .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken) is not LotEntity lot)
-            return NotFound(new { LotId=id });
+            return NotFound(new { LotId = id });
         AiEstimatedValueEntity aiEstimatedValue = lot.AiEstimatedValue;
         AiEstimationResponse response = new(aiEstimatedValue.EstimatedValue, aiEstimatedValue.Id, aiEstimatedValue.CreatedAt);
         return Ok(response);
@@ -61,9 +61,14 @@ public class LotsController : Controller
         return Ok(new LotsListResponse(lotsCollection));
     }
 
-    private static IEnumerable<LotEntity> GetLotsWithAppliedRequestParameters(GetAllLotsRequest request, NpgsqlDbContext context)
+    private static IEnumerable<LotEntity> GetLotsWithAppliedRequestParameters(
+        GetAllLotsRequest request,
+        NpgsqlDbContext context)
     {
-        IEnumerable<LotEntity> lots = context.Lots.Include(lot => lot.AiEstimatedValue);
+        IEnumerable<LotEntity> lots = context.Lots
+            .Include(lot => lot.Category)
+            .Include(lot => lot.AiEstimatedValue)
+            .Include(lot => lot.Images);
         if (request.CategoryId != null)
             lots = lots.Where(lot => lot.CategoryId == request.CategoryId);
         if (request.LotType != null)
@@ -71,29 +76,61 @@ public class LotsController : Controller
         if (request.SearchQuery != null)
             lots = lots.Where(lot => lot.Title.Contains(request.SearchQuery));
         if (request.EstimatedValueFork != null)
-            lots = lots.Where(lot => lot.Title.Contains(request.SearchQuery));
-        MethodCallExpression orderByCall = GetOrderByExpression(request.SortByFieldName, lots);
-        lots = (IEnumerable<LotEntity>)
-            Expression.Lambda(orderByCall).Compile().DynamicInvoke();
-        return lots;
+            lots = lots.Where(lot =>
+            request.EstimatedValueFork.Value.LowerLimit <= lot.EstimatedValue
+            && lot.EstimatedValue <= request.EstimatedValueFork.Value.UpperLimit);
+        return OrderLots(request, lots);
     }
 
-    private static MethodCallExpression GetOrderByExpression(string propertyName, IEnumerable<LotEntity> lots)
+    private static IEnumerable<LotEntity> OrderLots(GetAllLotsRequest request, IEnumerable<LotEntity> lots)
+    {
+        Func<LotEntity, object> orderLambda;
+        switch (request.SortByFieldName)
+        {
+            case nameof(LotEntity.Category):
+                orderLambda = lot => lot.Category.Name;
+                break;
+            case nameof(LotEntity.AiEstimatedValue):
+                orderLambda = lot => lot.AiEstimatedValue.EstimatedValue;
+                break;
+            case nameof(LotEntity.Images):
+                orderLambda = lot => lot.Images.Count;
+                break;
+            default:
+                orderLambda = null;
+                break;
+        }
+        if (orderLambda != null)
+            return request.IsSortAscending
+                ? lots.OrderBy(orderLambda)
+                : lots.OrderByDescending(orderLambda);
+        MethodCallExpression orderByCall = GetOrderByExpression(
+            request.SortByFieldName,
+            lots,
+            request.IsSortAscending);
+        return (IEnumerable<LotEntity>)Expression.Lambda(orderByCall)
+            .Compile()
+            .DynamicInvoke();
+    }
+
+    private static MethodCallExpression GetOrderByExpression(string propertyName, IEnumerable<LotEntity> lots, bool isAscending)
     {
         var lotType = typeof(LotEntity);
-        var prop = lotType.GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public)
-                   ?? lotType.GetProperty("PublishedAt", BindingFlags.Instance | BindingFlags.Public);
+        var prop = lotType.GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public);
         var lotVariable = Expression.Variable(lotType);
         var propertyAccessor = Expression.Property(lotVariable, propertyName);
         var sortablePropSelector = Expression.Lambda(propertyAccessor, lotVariable);
+
+        var orderMethodName = isAscending ? nameof(Enumerable.OrderBy) : nameof(Enumerable.OrderByDescending);
         var orderBy = typeof(Enumerable)
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Single(m => m.Name == nameof(Enumerable.OrderBy) && m.GetParameters().Length == 2)
+            .Single(m => m.Name == orderMethodName && m.GetParameters().Length == 2)
             .MakeGenericMethod(lotType, prop.PropertyType);
         var call = Expression.Call(
             orderBy,
             Expression.Constant(lots, typeof(IEnumerable<LotEntity>)),
             sortablePropSelector);
+
         return call;
     }
 
@@ -174,6 +211,8 @@ public class LotsController : Controller
             .Include(lot => lot.AiEstimatedValue)
             .FirstOrDefault(lot => lot.Id == id);
         if (lot == null) return NotFound(id);
+        var categoryName = (await _context.Categories.FindAsync([request.CategoryId], cancellationToken))?.Name;
+        if (categoryName == null) return NotFound(request.CategoryId);
 
         lot.Title = request.Title ?? lot.Title;
         lot.Description = request.Description ?? lot.Description;
@@ -182,8 +221,6 @@ public class LotsController : Controller
         lot.EstimatedValue = request.EstimatedValue ?? lot.EstimatedValue;
         lot.DesiredExchange = request.DesiredExchange ?? lot.DesiredExchange;
 
-        var categoryName = (await _context.Categories.FindAsync([request.CategoryId], cancellationToken))?.Name;
-        if (categoryName == null) return NotFound(request.CategoryId);
         var newAiEstimatedValue = await _assistantService.GetPriceRecommendationAsync(
             EstimationRequest.FromLotEntity(lot, categoryName), cancellationToken);
 
@@ -212,7 +249,9 @@ public class LotsController : Controller
         CancellationToken cancellationToken
         )
     {
-        var lot = await _context.Lots.FindAsync([id], cancellationToken);
+        var lot = await _context.Lots
+            .Include(lot => lot.AiEstimatedValue)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
         if (lot == null) return NotFound(new { LotId = id });
         _context.Lots.Remove(lot);
         await _context.SaveChangesAsync(cancellationToken);
@@ -227,16 +266,21 @@ public class LotsController : Controller
         CancellationToken cancellationToken
         )
     {
-        var lot = await _context.Lots.FindAsync([id], cancellationToken);
-        if (lot == null) return NotFound(id);
+        var lot = await _context.Lots
+            .Include(lot => lot.AiEstimatedValue)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
+        if (lot == null) return NotFound(new { LotId = id });
+
         lot.Status = LotStatus.Active;
+        lot.PublishedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync(cancellationToken);
+
         return Ok(LotResponse.FromEntity(lot));
     }
 
     [HttpGet]
     [Route("search")]
-    public IActionResult SearchLotWithParameters([FromBody] SearchLotRequest request)
+    public IActionResult SearchLotsWithParameters([FromBody] SearchLotRequest request)
     {
         var matchingLots = _context.Lots
             .Include(lot => lot.AiEstimatedValue)
@@ -245,7 +289,7 @@ public class LotsController : Controller
             .Select(LotResponse.FromEntity);
         return matchingLots.Any()
             ? Ok(new LotsListResponse([.. matchingLots]))
-            : NotFound();
+            : NoContent();
     }
 
     [HttpGet]

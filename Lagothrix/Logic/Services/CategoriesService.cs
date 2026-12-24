@@ -26,14 +26,18 @@ public class CategoriesService : ICategoriesService
     {
         var lotEntities = await _categoriesRepository.GetLotsByCategoryIdAsync(id, cancellationToken);
         var lotModelsTask = lotEntities
-            .Where(c => c.Id == id)
-            .Select(async c => new LotModel(
-                c.Id, c.Title, c.Description, c.Type, c.EstimatedValue,
-                c.DesiredExchange, c.Status, c.CreatedAt, c.PublishedAt,
-                await _pricePredictorService.GetPriceRecommendationAsync(
-                    new(c.Title, c.Description, c.Type.ToString(), c.Category.Name), cancellationToken
-                ), c.User, c.Category)
-            );
+            .Where(lot => lot.CategoryId == id)
+            .Select(lot => (lot, estimationRequest: new EstimationRequest(lot.Title, lot.Description, lot.Type.ToString(), lot.Category.Name)))
+            .Select(async modelInfo =>
+            {
+                var estimatedValue = await _pricePredictorService.GetPriceRecommendationAsync(modelInfo.estimationRequest, cancellationToken);
+                return (modelInfo.lot, estimatedValue);
+            })
+            .Select(async modelInfo =>
+            {
+                (var lot, var estimatedValue) = await modelInfo;
+                return LotModel.FromEntity(lot, estimatedValue);
+            });
 
         List<LotModel> result = new();
         foreach (var task in lotModelsTask)

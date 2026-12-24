@@ -5,11 +5,12 @@ using Dal.Entities.Lot;
 using Logic;
 using Logic.Services.Interfaces;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Api.Controllers;
 
 [ApiController]
-[Route("api/ai")]
+[Route("/api/ai")]
 public class AiEstimatesController : Controller
 {
     private readonly NpgsqlDbContext _context;
@@ -27,7 +28,10 @@ public class AiEstimatesController : Controller
         [FromRoute] Guid lotId,
         CancellationToken cancellationToken)
     {
-        if (await _context.Lots.FindAsync([lotId], cancellationToken) is not LotEntity lot)
+        if (await _context.Lots
+            .Include(lot => lot.Category)
+            .Include(lot => lot.AiEstimatedValue)
+            .FirstOrDefaultAsync(lot => lot.Id == lotId, cancellationToken) is not LotEntity lot)
             return NotFound(lotId);
         EstimationRequest estimationRequest = new(lot.Title, lot.Description, lot.Type.ToString(), lot.Category.Name);
         var estimatedValue = await _aiAssistant.GetPriceRecommendationAsync(estimationRequest, cancellationToken);
@@ -40,15 +44,11 @@ public class AiEstimatesController : Controller
             LotId = lotId,
             Lot = lot,
         };
+        if (lot.AiEstimatedValue != null)
+            _context.AiEstimates.Remove(lot.AiEstimatedValue);
+        await _context.AiEstimates.AddAsync(aiEstimatedEntity, cancellationToken);
         lot.AiEstimatedValue = aiEstimatedEntity;
-        try
-        {
-            await _context.SaveChangesAsync(cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            return Conflict(ex);
-        }
+        await _context.SaveChangesAsync(cancellationToken);
         return Ok(new AiEstimationResponse(estimatedValue, aiEstimatedEntity.Id, aiEstimatedEntity.CreatedAt));
     }
 }

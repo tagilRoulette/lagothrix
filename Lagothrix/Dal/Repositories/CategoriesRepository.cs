@@ -22,7 +22,11 @@ public class CategoriesRepository : ICategoriesRepository
         Guid id,
         CancellationToken cancellationToken)
     {
-        return await _context.Lots.Where(x => x.CategoryId == id).ToListAsync(cancellationToken);
+        return await _context.Lots
+            .Include(lot => lot.Category)
+            .Include(lot => lot.User)
+            .Where(x => x.CategoryId == id)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken)

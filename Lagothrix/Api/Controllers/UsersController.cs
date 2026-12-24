@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Api.Controllers;
 
@@ -152,6 +153,7 @@ public partial class UsersController : Controller
 
         IReadOnlyCollection<LotResponse> lots = [..
             _context.Lots
+            .Include(lot => lot.AiEstimatedValue)
             .Where(lot => lot.User == user)
             .Select(lot => LotResponse.FromEntity(lot))
             ];

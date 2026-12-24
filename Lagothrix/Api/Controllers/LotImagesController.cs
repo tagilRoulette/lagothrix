@@ -1,29 +1,35 @@
-﻿using System.Collections.Immutable;
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using Api.DTOs.LotImage.Response;
 using Dal;
+using Dal.Entities;
 using Dal.Entities.LotImage;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace Api.Controllers;
 
 [ApiController]
+[Route("/api")]
 public class LotImagesController : Controller
 {
     private readonly NpgsqlDbContext _context;
     private readonly IConfiguration _config;
+    private readonly UserManager<UserEntity> _userManager;
 
     public LotImagesController(
         NpgsqlDbContext context,
-        IConfiguration config)
+        IConfiguration config,
+        UserManager<UserEntity> userManager)
     {
         _context = context;
         _config = config;
+        _userManager = userManager;
     }
 
     [HttpGet]
-    [Route("/api/lot/{id:guid}/images")]
+    [Route("lot/{id:guid}/images")]
     public async Task<IActionResult> GetAllByLotIdAsync(
         [FromRoute] Guid id,
         CancellationToken cancellationToken)
@@ -42,6 +48,24 @@ public class LotImagesController : Controller
         return File(stream, "application/zip", "lot-images.zip");
     }
 
+    [HttpGet]
+    [Route("lot/{id:guid}/images/info")]
+    public async Task<IActionResult> GetImagesInfoByLotIdAsync(
+        [FromRoute] Guid id,
+        CancellationToken cancellationToken)
+    {
+        var lot = await _context.Lots
+            .Include(lot => lot.Images)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
+        if (lot == null) return NotFound(id);
+        IReadOnlyCollection<LotImageEntity> images = [.. lot.Images];
+        if (images.Count == 0) return NoContent();
+
+        LotImagesListResponse imagesResponse = new([.. images.Select(LotImageResponse.FromEntity)]);
+        return Ok(imagesResponse);
+    }
+
+
     private static ZipArchive ZipFiles(IReadOnlyCollection<string> paths, MemoryStream stream)
     {
         ZipArchive archive = new(stream, ZipArchiveMode.Create, leaveOpen: true);
@@ -59,7 +83,7 @@ public class LotImagesController : Controller
     }
 
     [HttpPost]
-    [Route("/api/lot/{id:guid}/images")]
+    [Route("lot/{id:guid}/images")]
     [AuthorizeLotManagement("id")]
     public async Task<IActionResult> AddByLotIdAsync(
         [FromRoute] Guid id,
@@ -69,7 +93,9 @@ public class LotImagesController : Controller
         var lot = await _context.Lots.FindAsync([id], cancellationToken);
         if (lot == null) return NotFound(new { LotId = id });
         var imagesUploadInfo = await UploadFilesAsync(images, cancellationToken);
-        var imageEntitesCount = _context.LotImages.Count(img => img.LotId == id);
+        var imageEntitesCount = await _context.LotImages
+            .Where(img => img.LotId == id)
+            .MaxAsync(img => img.SortOrder + 1, cancellationToken);
 
         var imageEntities = imagesUploadInfo
             .Select((path, i) => new LotImageEntity()
@@ -94,34 +120,44 @@ public class LotImagesController : Controller
     }
 
     [HttpPut]
-    [Route("/api/images/{id:guid}")]
-    [AuthorizeLotManagement("id")]
+    [Route("images/{id:guid}")]
+    [Authorize]
     public async Task<IActionResult> ChangeImageAsync(
         [FromRoute] Guid id,
         IFormFile newImage,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
-        var imageEntity = await _context.LotImages.FindAsync([id], cancellationToken);
-        if (imageEntity == null) return NotFound();
+        var image = await _context.LotImages
+            .Include(img => img.Lot)
+            .FirstOrDefaultAsync(img => img.Id == id, cancellationToken);
+        if (image == null) return NotFound(new { ImageId = id });
+        if ((await _userManager.GetUserAsync(User))!.Id != image.Lot.UserId)
+            return Forbid();
+
         var path = (await UploadFilesAsync([newImage], cancellationToken)).Single();
-        imageEntity.Url = path;
+
+        var imgPath = Path.GetFullPath(image.Url);
+        System.IO.File.Delete(imgPath);
+        image.Url = path;
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Ok(LotImageResponse.FromEntity(imageEntity));
+        return Ok(LotImageResponse.FromEntity(image));
     }
 
     [HttpDelete]
-    [Route("/api/images/{id:guid}")]
-    [AuthorizeLotManagement("id")]
+    [Route("images/{id:guid}")]
+    [Authorize]
     public async Task<IActionResult> DeleteImageAsync(
         [FromRoute] Guid id,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
-        var image = await _context.LotImages.FindAsync([id], cancellationToken);
+        var image = await _context.LotImages
+            .Include(img => img.Lot)
+            .FirstOrDefaultAsync(img => img.Id == id, cancellationToken);
         if (image == null) return NotFound();
+        if ((await _userManager.GetUserAsync(User))!.Id != image.Lot.UserId)
+            return Forbid();
 
         _context.LotImages.Remove(image);
         await _context.SaveChangesAsync(cancellationToken);
@@ -133,12 +169,11 @@ public class LotImagesController : Controller
     }
 
     [HttpDelete]
-    [Route("/api/lot/{id:guid}/images")]
+    [Route("lot/{id:guid}/images")]
     [AuthorizeLotManagement("id")]
     public async Task<IActionResult> DeleteAllImagesFromLotAsync(
         [FromRoute] Guid id,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
         IReadOnlyCollection<LotImageEntity> deletedImages = [..
             _context.LotImages.Where(x => x.LotId == id)
