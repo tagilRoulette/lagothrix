@@ -3,7 +3,7 @@
 namespace Api.DTOs.Lot.Request;
 
 public record RecommendedLotsPriceDeltaRequest(
-    [Range(1, int.MaxValue, ErrorMessage = "Value should be greater than or equal to 1")]
+    [Range(typeof(decimal), "1", "79228162514264337593543950335", ErrorMessage = "Value should be greater than or equal to 1")]
     decimal Delta,
     DeltaType DeltaType);
 

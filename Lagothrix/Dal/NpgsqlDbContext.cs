@@ -17,6 +17,7 @@ public class NpgsqlDbContext : IdentityDbContext<UserEntity, IdentityRole<Guid>,
     public DbSet<AiEstimatedValueEntity> AiEstimates => Set<AiEstimatedValueEntity>();
     public DbSet<CategoryEntity> Categories => Set<CategoryEntity>();
     public DbSet<ParameterValueEntity> ParameterValues => Set<ParameterValueEntity>();
+    public DbSet<FavoriteLotEntity> FavoriteLots => Set<FavoriteLotEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -153,6 +154,24 @@ public class NpgsqlDbContext : IdentityDbContext<UserEntity, IdentityRole<Guid>,
             .IsRequired();
 
             entity.Property(x => x.PublishedAt)
+            .HasConversion(x => x.ToUniversalTime(), x => x);
+        });
+
+        modelBuilder.Entity<FavoriteLotEntity>(entity =>
+        {
+            entity.HasKey(x => new { x.LotId, x.UserId });
+
+            entity.HasOne(x => x.User)
+           .WithMany(x => x.FavoriteLots)
+           .HasForeignKey(x => x.UserId)
+           .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(x => x.Lot)
+            .WithMany(x => x.FavoriteUsers)
+            .HasForeignKey(x => x.LotId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+            entity.Property(x => x.AddedAt)
             .HasConversion(x => x.ToUniversalTime(), x => x);
         });
 

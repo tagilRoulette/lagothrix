@@ -9,7 +9,7 @@ public record ChangeLotRequest(
     string? Description,
     Guid? CategoryId,
     LotType? LotType,
-    [Range(1, int.MaxValue, ErrorMessage = "Value should be greater than or equal to 1")]
+    [Range(typeof(decimal), "1", "79228162514264337593543950335", ErrorMessage = "Value should be greater than or equal to 1")]
     decimal? EstimatedValue,
     string? DesiredExchange
 );

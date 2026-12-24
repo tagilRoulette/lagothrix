@@ -9,7 +9,7 @@ public record CreateLotRequest
     public string Description { get; set; }
     public Guid CategoryId { get; set; }
     public LotType LotType { get; set; }
-    [Range(1, int.MaxValue, ErrorMessage = "Value should be greater than or equal to 1")]
+    [Range(typeof(decimal), "1", "79228162514264337593543950335", ErrorMessage = "Value should be greater than or equal to 1")]
     public decimal? EstimatedValue { get; set; }
     public string? DesiredExchange { get; set; }
 }

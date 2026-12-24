@@ -100,6 +100,24 @@ namespace Dal.Migrations
                     b.ToTable("ExchangeOffers");
                 });
 
+            modelBuilder.Entity("Dal.Entities.FavoriteLotEntity", b =>
+                {
+                    b.Property<Guid>("LotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("LotId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("FavoriteLots");
+                });
+
             modelBuilder.Entity("Dal.Entities.Lot.LotEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -224,7 +242,6 @@ namespace Dal.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
@@ -267,7 +284,8 @@ namespace Dal.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasAlternateKey("Email");
+                    b.HasIndex("Email")
+                        .IsUnique();
 
                     b.HasIndex("NormalizedEmail")
                         .HasDatabaseName("EmailIndex");
@@ -474,6 +492,25 @@ namespace Dal.Migrations
                     b.Navigation("TargetLot");
                 });
 
+            modelBuilder.Entity("Dal.Entities.FavoriteLotEntity", b =>
+                {
+                    b.HasOne("Dal.Entities.Lot.LotEntity", "Lot")
+                        .WithMany("FavoriteUsers")
+                        .HasForeignKey("LotId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Dal.Entities.UserEntity", "User")
+                        .WithMany("FavoriteLots")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Lot");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Dal.Entities.Lot.LotEntity", b =>
                 {
                     b.HasOne("Dal.Entities.CategoryEntity", "Category")
@@ -591,6 +628,8 @@ namespace Dal.Migrations
                     b.Navigation("AiEstimatedValue")
                         .IsRequired();
 
+                    b.Navigation("FavoriteUsers");
+
                     b.Navigation("Images");
 
                     b.Navigation("TargetOffers");
@@ -605,6 +644,8 @@ namespace Dal.Migrations
 
             modelBuilder.Entity("Dal.Entities.UserEntity", b =>
                 {
+                    b.Navigation("FavoriteLots");
+
                     b.Navigation("Lots");
 
                     b.Navigation("ReceivedOffers");

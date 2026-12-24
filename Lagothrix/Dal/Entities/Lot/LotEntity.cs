@@ -21,6 +21,7 @@ public class LotEntity
     public Guid CategoryId { get; set; }
 
     public AiEstimatedValueEntity AiEstimatedValue { get; set; }
+    public ICollection<FavoriteLotEntity> FavoriteUsers { get; set; }
     public ICollection<ParameterEntity> Parameters { get; set; } = [];
     public ICollection<LotImageEntity> Images { get; set; } = [];
     public ICollection<ExchangeOfferEntity> TargetOffers { get; set; } = [];

@@ -24,6 +24,7 @@ public class AiEstimatesController : Controller
 
     [HttpPost]
     [Route("estimate/{lotId:guid}")]
+    [AuthorizeLotManagement("lotId")]
     public async Task<IActionResult> EstimateLotValueAsync(
         [FromRoute] Guid lotId,
         CancellationToken cancellationToken)
