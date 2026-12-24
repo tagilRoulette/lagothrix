@@ -37,7 +37,8 @@ public class NpgsqlDbContext : IdentityDbContext<UserEntity, IdentityRole<Guid>,
             .HasForeignKey(x => x.SenderId)
             .OnDelete(DeleteBehavior.Cascade);
 
-            entity.HasAlternateKey(x => x.Email);
+            entity.HasIndex(x => x.Email)
+            .IsUnique();
 
             entity.Property(x => x.UserName)
             .IsRequired();
