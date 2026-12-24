@@ -23,6 +23,21 @@ public class AiEstimatesController : Controller
     }
 
     [HttpPost]
+    [Route("estimate")]
+    public async Task<ActionResult<decimal>> EstimateDraftValueAsync(
+        [FromBody] AiEstimationRequest request,
+        CancellationToken cancellationToken)
+    {
+        EstimationRequest estimationRequest = new(
+            request.Title,
+            request.Description,
+            request.LotType.ToString(),
+            request.CategoryName);
+        var estimatedValue = await _aiAssistant.GetPriceRecommendationAsync(estimationRequest, cancellationToken);
+        return Ok(new { estimatedValue });
+    }
+
+    [HttpPost]
     [Route("estimate/{lotId:guid}")]
     [AuthorizeLotManagement("lotId")]
     public async Task<IActionResult> EstimateLotValueAsync(
