@@ -279,8 +279,13 @@ public class LotsController : Controller
 
     [HttpGet]
     [Route("search")]
-    public IActionResult SearchLotsWithParameters([FromBody] SearchLotRequest request)
+    public IActionResult SearchLotsWithParameters([FromQuery] SearchLotRequest request)
     {
+        if (request.PriceFork != null
+            && (request.PriceFork.Value.LowerLimit < 1 
+            || request.PriceFork.Value.UpperLimit < 1
+            || request.PriceFork.Value.UpperLimit < request.PriceFork.Value.LowerLimit))
+            return UnprocessableEntity(new {request.PriceFork});
         var matchingLots = _context.Lots
             .Include(lot => lot.AiEstimatedValue)
             .Where(lot => lot.Status == LotStatus.Active)
@@ -295,19 +300,42 @@ public class LotsController : Controller
     [Route("{id:guid}/matches")]
     public async Task<IActionResult> GetRecommendedLotsAsync(
         [FromRoute] Guid id,
-        [FromQuery] double priceDelta,
-        //[FromQuery] 
+        [FromQuery] RecommendedLotsPriceDeltaRequest priceDelta,
         CancellationToken cancellationToken)
     {
-        throw new NotImplementedException();
-        var lot = await _context.Lots.FindAsync([id], cancellationToken);
+        var lot = await _context.Lots
+            .Include(lot => lot.AiEstimatedValue)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
         if (lot == null) return NotFound(id);
+        if (lot.EstimatedValue == null) return NotFound(new { lot.EstimatedValue });
 
-        //_context.Lots
-        //    .Where(candidate => candidate.Status == LotStatus.Active)
-        //    .Where(candidate => )
-        //.Where(candidate =>
-        //(candidate.Description != null && candidate.Description.Contains(lot.DesiredExchange))
-        //|| candidate.Title.Contains(lot.DesiredExchange))
+        decimal delta = GetDelta(priceDelta, lot.EstimatedValue.Value);
+        decimal lowerLimit = lot.EstimatedValue.Value - delta;
+        if (lowerLimit < 1) UnprocessableEntity(new { lowerLimit });
+        decimal upperLimit = lot.EstimatedValue.Value + delta;
+
+        var candidates = _context.Lots
+            .Where(candidate => candidate.Status == LotStatus.Active)
+            .Where(candidate => lot.DesiredExchange == null
+                || candidate.Title.Contains(lot.DesiredExchange)
+                || candidate.Description != null
+                && candidate.Description.Contains(lot.DesiredExchange))
+            .Where(candidate => candidate.DesiredExchange == null
+                || lot.Title.Contains(candidate.DesiredExchange)
+                || lot.Description != null
+                && lot.Description.Contains(candidate.DesiredExchange))
+            .Where(candidate => lowerLimit <= candidate.EstimatedValue
+                && candidate.EstimatedValue <= upperLimit);
+
+        return Ok(new LotsListResponse([.. candidates.Select(LotResponse.FromEntity)]));
     }
+
+    private static decimal GetDelta(RecommendedLotsPriceDeltaRequest priceDelta, decimal lotValue)
+    {
+        return priceDelta.DeltaType == DeltaType.Absolute
+            ? priceDelta.Delta
+            : lotValue * priceDelta.Delta * (decimal)0.01;
+    }
+
+    private record struct Delta(decimal LowerLimit, decimal UpperLimit);
 }
