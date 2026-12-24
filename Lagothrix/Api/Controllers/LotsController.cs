@@ -57,7 +57,6 @@ public class LotsController : Controller
             GetLotsWithAppliedRequestParameters(request, _context)
             .Where(lot => lot.Status == LotStatus.Active)
             .Select(LotResponse.FromEntity), cancellationToken)];
-        if (lotsCollection.Count == 0) return NoContent();
         return Ok(new LotsListResponse(lotsCollection));
     }
 
