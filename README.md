@@ -10,3 +10,5 @@ dotnet user-secrets set "EstimatorApiKey" "1234-secret" --project "Logic"
 ```
 
 Также в файле `Api/appsettings.json` в `EstimationModelInfo.EndpointUri` следует добавить эндпоинт провайдера вашей модели ИИ.
+
+После этого, чтобы сервис ИИ-оценки заработал, в файле `Logic/LogicStartUp.cs` необходимо закомментировать/удалить строку с PlaceholderAiAssistant и раскомментировать строку с AiPricePredictorService.
