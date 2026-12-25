@@ -18,6 +18,7 @@ namespace Api.Controllers;
 [AuthorizeLotManagement]
 public partial class UsersController : Controller
 {
+    public const string UsernameRegexPattern = "^[a-zA-ZА-Яа-яЁё][a-zA-Z0-9_А-Яа-яЁё]{6,30}$";
     private readonly NpgsqlDbContext _context;
     private readonly UserManager<UserEntity> _userManager;
     private readonly Regex _usernameRegex = UsernameRegex();
@@ -38,13 +39,12 @@ public partial class UsersController : Controller
     [Route("auth/register")]
     public async Task<IActionResult> Create(
         [FromBody] CreateUserRequest request,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
         if (_context.Users.Any(user => user.Email == request.Email))
             return Conflict(request.Email);
-        if (_context.Users.Any(user => user.NormalizedUserName == _userManager.NormalizeName(request.UserName)))
-            return Conflict(request.UserName);
+        if (!_usernameRegex.IsMatch(request.UserName))
+            return UnprocessableEntity(new { InvalidUserName = request.UserName });
 
         UserEntity user = new()
         {
@@ -99,10 +99,11 @@ public partial class UsersController : Controller
     }
 
     [HttpPut]
+    [Authorize]
     [Route("users/me")]
     public async Task<IActionResult> ChangeCurrentUserDataAsync(
-        [FromBody] ChangeUserDataRequest request
-        )
+        [FromBody] ChangeUserDataRequest request,
+        CancellationToken cancellationToken)
     {
         var user = await _userManager.GetUserAsync(User);
         if (user == null) return Unauthorized();
@@ -130,7 +131,7 @@ public partial class UsersController : Controller
             await _userManager.UpdateNormalizedEmailAsync(user);
         }
         await _userManager.UpdateSecurityStampAsync(user);
-        _context.SaveChanges();
+        await _context.SaveChangesAsync(cancellationToken);
         return Ok(UserResponse.FromEntity(user));
     }
 
@@ -161,21 +162,6 @@ public partial class UsersController : Controller
         return Ok(new LotsListResponse(lots));
     }
 
-    [HttpGet]
-    [Route("users/me/favorite/lots")]
-    public async Task<IActionResult> GetCurrentUserFavoriteLotsAsync()
-    {
-        throw new NotImplementedException();
-        //var user = await _userManager.GetUserAsync(User);
-        //if (user == null) return Unauthorized();
-
-        //IReadOnlyCollection<LotResponse> lots = [..
-        //    user.FavoriteLots.Select(LotResponse.FromEntity)
-        //    ];
-
-        //return Ok(new LotsListResponse(lots));
-    }
-
-    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_]{6,30}$")]
+    [GeneratedRegex(UsernameRegexPattern)]
     private static partial Regex UsernameRegex();
 }

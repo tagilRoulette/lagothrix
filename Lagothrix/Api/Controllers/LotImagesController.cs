@@ -1,7 +1,9 @@
-﻿using System.IO.Compression;
+﻿using System.Diagnostics.Eventing.Reader;
+using System.IO.Compression;
 using Api.DTOs.LotImage.Response;
 using Dal;
 using Dal.Entities;
+using Dal.Entities.Lot;
 using Dal.Entities.LotImage;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -37,7 +39,9 @@ public class LotImagesController : Controller
         var lot = await _context.Lots
             .Include(lot => lot.Images)
             .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
-        if (lot == null) return NotFound(id);
+        var user = await _userManager.GetUserAsync(User);
+        if (lot == null || lot.Status != LotStatus.Active && (user == null || user.Id != lot.UserId))
+            return NotFound(new { LotId = id });
         IReadOnlyCollection<LotImageEntity> images = [.. lot.Images];
         if (images.Count == 0) return NoContent();
 
@@ -57,7 +61,9 @@ public class LotImagesController : Controller
         var lot = await _context.Lots
             .Include(lot => lot.Images)
             .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
-        if (lot == null) return NotFound(id);
+        var user = await _userManager.GetUserAsync(User);
+        if (lot == null || lot.Status != LotStatus.Active && (user == null || user.Id != lot.UserId))
+            return NotFound(new { LotId = id });
         IReadOnlyCollection<LotImageEntity> images = [.. lot.Images];
         if (images.Count == 0) return NoContent();
 
@@ -93,20 +99,22 @@ public class LotImagesController : Controller
         var lot = await _context.Lots.FindAsync([id], cancellationToken);
         if (lot == null) return NotFound(new { LotId = id });
         var imagesUploadInfo = await UploadFilesAsync(images, cancellationToken);
-        var imageEntitesCount = await _context.LotImages
-            .Where(img => img.LotId == id)
-            .MaxAsync(img => img.SortOrder + 1, cancellationToken);
+        var imageEntites = _context.LotImages.Where(img => img.LotId == id);
+        int imageEntitiesCount;
+        if (await imageEntites.AnyAsync(cancellationToken))
+            imageEntitiesCount = await imageEntites.MaxAsync(img => img.SortOrder + 1, cancellationToken);
+        else imageEntitiesCount = 0;
 
-        var imageEntities = imagesUploadInfo
-            .Select((path, i) => new LotImageEntity()
-            {
-                Id = Guid.NewGuid(),
-                Url = path,
-                SortOrder = imageEntitesCount + i,
-                Lot = lot!,
-                LotId = id
-            })
-            .ToArray();
+            var imageEntities = imagesUploadInfo
+                .Select((path, i) => new LotImageEntity()
+                {
+                    Id = Guid.NewGuid(),
+                    Url = path,
+                    SortOrder = imageEntitiesCount + i,
+                    Lot = lot!,
+                    LotId = id
+                })
+                .ToArray();
 
         await _context.LotImages.AddRangeAsync(
             imageEntities,

@@ -9,6 +9,7 @@ using Logic.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Api.Controllers;
 
@@ -32,19 +33,21 @@ public class ExchangeOffersController : Controller
     }
 
     [HttpPost]
+    [Authorize]
     public async Task<IActionResult> CreateNewOffer(
         [FromBody] OfferCreateRequest request,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
         var offerLot = await _context.Lots.FindAsync([request.OfferLotId], cancellationToken);
-        if (offerLot == null) return NotFound(request.OfferLotId);
+        if (offerLot == null) return NotFound(new { request.OfferLotId });
+        if (offerLot.Status != Dal.Entities.Lot.LotStatus.Active)
+            return BadRequest(new { offerLot.Id, offerLot.Status });
 
         var authorizationResult = await _authorizationService.AuthorizeAsync(
             User,
-            offerLot.UserId,
+            offerLot,
             new IsLotOwnerRequirement(string.Empty));
-        if (!authorizationResult.Succeeded) return Unauthorized();
+        if (!authorizationResult.Succeeded) return Forbid();
 
         var targetLot = await _context.Lots.FindAsync([request.TargetLotId], cancellationToken);
         if (targetLot == null) return NotFound(request.TargetLotId);
@@ -73,7 +76,7 @@ public class ExchangeOffersController : Controller
         var userTask = _userManager.GetUserAsync(User);
         if (await userTask is not UserEntity user) return NotFound("No user found");
         IReadOnlyCollection<OfferResponse> offers = [.._context.ExchangeOffers
-            .Where(o => o.ReceiverId == user.Id)
+            .Where(o => o.ReceiverId == user.Id && o.Status == OfferStatus.Pending)
             .Select(OfferResponse.FromEntity)];
 
         return offers.Count != 0 ? Ok(new OffersResponseList(offers)) : NoContent();
@@ -86,7 +89,7 @@ public class ExchangeOffersController : Controller
         var userTask = _userManager.GetUserAsync(User);
         if (await userTask is not UserEntity user) return NotFound("No user found");
         IReadOnlyCollection<OfferResponse> offers = [.._context.ExchangeOffers
-            .Where(o => o.SenderId == user.Id)
+            .Where(o => o.SenderId == user.Id && o.Status == OfferStatus.Pending)
             .Select(OfferResponse.FromEntity)];
 
         return offers.Count != 0 ? Ok(new OffersResponseList(offers)) : NoContent();
@@ -112,7 +115,7 @@ public class ExchangeOffersController : Controller
         var tryResult = await Result
             .Try(async Task<UserEntity?> () => await _userManager.GetUserAsync(User));
         return tryResult
-            .Bind(user => _context.ExchangeOffers.Single(o => o.SenderId == user!.Id && o.Id == id))
+            .Bind(user => _context.ExchangeOffers.Single(o => o.ReceiverId == user!.Id && o.Id == id))
             .Bind(offer =>
             {
                 offer.Status = status;
@@ -136,12 +139,19 @@ public class ExchangeOffersController : Controller
 
     [HttpPost]
     [Route("{id:guid}/accept")]
-    [AuthorizeLotManagement("id")]
-    public async Task<IActionResult> AcceptOffer(
+    [Authorize]
+    public async Task<IActionResult> AcceptOfferAsync(
         [FromRoute] Guid id,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
+        var offer = await _context.ExchangeOffers
+            .Include(offer => offer.TargetLot)
+            .FirstOrDefaultAsync(offer => offer.Id == id, cancellationToken);
+        if (offer == null) return NotFound(new { OfferId = id });
+        if (offer.Status != OfferStatus.Pending) return BadRequest(new {OfferId = id, offer.Status});
+        var user = await _userManager.GetUserAsync(User);
+        if (offer.TargetLot.UserId != user.Id) return NotFound(new { OfferId = id });
+
         var changedOffer = await SetOfferStatusAsync(id, OfferStatus.Approved);
         await _context.SaveChangesAsync(cancellationToken);
         return GetOfferUpdateResult(changedOffer);
@@ -149,12 +159,19 @@ public class ExchangeOffersController : Controller
 
     [HttpPost]
     [Route("{id:guid}/reject")]
-    [AuthorizeLotManagement("id")]
+    [Authorize]
     public async Task<IActionResult> RejectOfferAsync(
         [FromRoute] Guid id,
-        CancellationToken cancellationToken
-        )
+        CancellationToken cancellationToken)
     {
+        var offer = await _context.ExchangeOffers
+            .Include(offer => offer.TargetLot)
+            .FirstOrDefaultAsync(offer => offer.Id == id, cancellationToken);
+        if (offer == null) return NotFound(new { OfferId = id });
+        if (offer.Status != OfferStatus.Pending) return BadRequest(new { OfferId = id, offer.Status });
+        var user = await _userManager.GetUserAsync(User);
+        if (offer.TargetLot.UserId != user.Id) return NotFound(new { OfferId = id });
+
         var changedOffer = await SetOfferStatusAsync(id, OfferStatus.Denied);
         await _context.SaveChangesAsync(cancellationToken);
         return GetOfferUpdateResult(changedOffer);

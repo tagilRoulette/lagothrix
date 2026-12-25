@@ -26,9 +26,6 @@ public class Program
         .AddAuthentication(o => o.DefaultScheme = IdentityConstants.ApplicationScheme)
         .AddIdentityCookies();
         builder.Services.AddAuthorization();
-        //builder.Services.AddDataProtection()
-        //    .PersistKeysToFileSystem(new DirectoryInfo(@"D:\lagothrix-protection-keys"))
-        //    .SetApplicationName("LagothrixSwap");
 
         builder.Services.AddOptions();
         builder.Services

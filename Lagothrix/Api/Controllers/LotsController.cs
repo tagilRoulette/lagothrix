@@ -39,9 +39,11 @@ public class LotsController : Controller
         [FromRoute] Guid id,
         CancellationToken cancellationToken)
     {
-        if (await _context.Lots
+        var lot = await _context.Lots
             .Include(x => x.AiEstimatedValue)
-            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken) is not LotEntity lot)
+            .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
+        var user = await _userManager.GetUserAsync(User);
+        if (lot == null || lot.Status != LotStatus.Active && (user == null || user.Id != lot.UserId))
             return NotFound(new { LotId = id });
         AiEstimatedValueEntity aiEstimatedValue = lot.AiEstimatedValue;
         AiEstimationResponse response = new(aiEstimatedValue.EstimatedValue, aiEstimatedValue.Id, aiEstimatedValue.CreatedAt);
@@ -140,10 +142,12 @@ public class LotsController : Controller
         CancellationToken cancellationToken
         )
     {
+        var user = await _userManager.GetUserAsync(User);
         LotEntity? lot = await _context.Lots
             .Include(lot => lot.AiEstimatedValue)
             .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
-        if (lot == null) return NotFound(new { LotId = id });
+        if (lot == null || lot.Status != LotStatus.Active && (user == null || user.Id != lot.UserId))
+            return NotFound(new { LotId = id });
         return Ok(LotResponse.FromEntity(lot));
     }
 
@@ -209,13 +213,20 @@ public class LotsController : Controller
         var lot = _context.Lots
             .Include(lot => lot.AiEstimatedValue)
             .FirstOrDefault(lot => lot.Id == id);
-        if (lot == null) return NotFound(id);
-        var categoryName = (await _context.Categories.FindAsync([request.CategoryId], cancellationToken))?.Name;
-        if (categoryName == null) return NotFound(request.CategoryId);
+        if (lot == null) return NotFound(new { LotId = id });
+
+        var targetCategoryId = request.CategoryId ?? lot.CategoryId;
+        var categoryName = (await _context.Categories.FindAsync([targetCategoryId], cancellationToken))?.Name;
+        if (categoryName == null)
+        {
+            if (request.CategoryId.HasValue)
+                return BadRequest($"Category {request.CategoryId} not found");
+            return NotFound(targetCategoryId);
+        }
 
         lot.Title = request.Title ?? lot.Title;
         lot.Description = request.Description ?? lot.Description;
-        lot.CategoryId = request.CategoryId ?? lot.CategoryId;
+        lot.CategoryId = targetCategoryId;
         lot.Type = request.LotType ?? lot.Type;
         lot.EstimatedValue = request.EstimatedValue ?? lot.EstimatedValue;
         lot.DesiredExchange = request.DesiredExchange ?? lot.DesiredExchange;
@@ -282,10 +293,10 @@ public class LotsController : Controller
     public IActionResult SearchLotsWithParameters([FromQuery] SearchLotRequest request)
     {
         if (request.PriceFork != null
-            && (request.PriceFork.Value.LowerLimit < 1 
+            && (request.PriceFork.Value.LowerLimit < 1
             || request.PriceFork.Value.UpperLimit < 1
             || request.PriceFork.Value.UpperLimit < request.PriceFork.Value.LowerLimit))
-            return UnprocessableEntity(new {request.PriceFork});
+            return UnprocessableEntity(new { request.PriceFork });
         var matchingLots = _context.Lots
             .Include(lot => lot.AiEstimatedValue)
             .Where(lot => lot.Status == LotStatus.Active)
@@ -306,16 +317,20 @@ public class LotsController : Controller
         var lot = await _context.Lots
             .Include(lot => lot.AiEstimatedValue)
             .FirstOrDefaultAsync(lot => lot.Id == id, cancellationToken);
-        if (lot == null) return NotFound(id);
+        var user = await _userManager.GetUserAsync(User);
+        if (lot == null || lot.Status != LotStatus.Active && (user == null || user.Id != lot.UserId))
+            return NotFound(new { LotId = id });
         if (lot.EstimatedValue == null) return NotFound(new { lot.EstimatedValue });
 
         decimal delta = GetDelta(priceDelta, lot.EstimatedValue.Value);
         decimal lowerLimit = lot.EstimatedValue.Value - delta;
-        if (lowerLimit < 1) UnprocessableEntity(new { lowerLimit });
+        if (lowerLimit < 1) return UnprocessableEntity(new { lowerLimit });
         decimal upperLimit = lot.EstimatedValue.Value + delta;
 
         var candidates = _context.Lots
+            .Include(lot => lot.AiEstimatedValue)
             .Where(candidate => candidate.Status == LotStatus.Active)
+            .Where(candidate => user == null || candidate.UserId != user.Id)
             .Where(candidate => lot.DesiredExchange == null
                 || candidate.Title.Contains(lot.DesiredExchange)
                 || candidate.Description != null
