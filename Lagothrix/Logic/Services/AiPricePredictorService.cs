@@ -11,7 +11,7 @@ public class AiPricePredictorService : IAiAssistantService
     public readonly IChatClient ChatClient;
     private readonly string _modelName;
     private readonly string _APIkey;
-    private const string _endpointUri = "https://openrouter.ai/api/v1";
+    private readonly string _endpointUri;
     private const string _briefing =
         """
         You will be given various information about some product or service.
@@ -21,9 +21,17 @@ public class AiPricePredictorService : IAiAssistantService
 
     public AiPricePredictorService(IConfiguration config)
     {
-        // get secrets
-        _modelName = config["OpenRouterAIModel"]!;
-        _APIkey = config["OpenRouterPriceRecommender"]!;
+        _modelName = config["EstimiatorAIModel"];
+        _APIkey = config["EstimatorApiKey"];
+        _endpointUri = config["EstimationModelInfo:EndpointUri"];
+        if (_modelName == null || _APIkey == null || _endpointUri == null) 
+        {
+            throw new KeyNotFoundException(GetNamesOfMissingFields(
+                nameof(_modelName), 
+                nameof(_APIkey),
+                nameof(_endpointUri)
+                ));
+        }
 
         ApiKeyCredential credential = new(_APIkey);
         OpenAIClientOptions options = new() { Endpoint = new Uri(_endpointUri) };
@@ -47,5 +55,18 @@ public class AiPricePredictorService : IAiAssistantService
         ChatResponse chatResponse = await ChatClient.GetResponseAsync("Ping", cancellationToken: cancellationToken);
         if (cancellationToken.IsCancellationRequested) return null;
         return chatResponse.Text;
+    }
+
+    private string GetNamesOfMissingFields(params IEnumerable<string> fieldsToCheck)
+    {
+        var thisType = typeof(AiPricePredictorService);
+        var errMsg = "Following fields were not found in the appsettings.json file: ";
+        foreach (var fieldName in fieldsToCheck)
+        {
+            errMsg += thisType.GetField(fieldName)!.GetValue(this) == null
+                ? fieldName + ", "
+                : string.Empty;
+        }
+        return errMsg;
     }
 }
